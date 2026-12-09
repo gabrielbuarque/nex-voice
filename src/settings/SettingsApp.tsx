@@ -352,6 +352,23 @@ export function SettingsApp() {
     </>
   );
 
+  const renderOverlayPlacement = () => (
+    <div>
+      <span className="nx-row-title">Posição na tela</span>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+        {([
+          ["bottom-center", "Acima do Dock"],
+          ["top-left", "Superior esquerdo"],
+          ["top-right", "Superior direito"],
+          ["bottom-left", "Inferior esquerdo"],
+          ["bottom-right", "Inferior direito"],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" className={"nx-btn is-sm" + (settings.overlayPlacement === value ? " is-primary" : "")} aria-pressed={settings.overlayPlacement === value} onClick={() => patch({ overlayPlacement: value })}>{label}</button>
+        ))}
+      </div>
+    </div>
+  );
+
   // =========================================================================
   // 4-Step Matte Obsidian Onboarding (Opens straight into live test)
   // =========================================================================
@@ -484,6 +501,7 @@ export function SettingsApp() {
                   </button>
                 </div>
                 {renderMicControls()}
+                {renderOverlayPlacement()}
               </div>
 
               <div className="nx-onboard-foot nx-z">
@@ -981,6 +999,7 @@ export function SettingsApp() {
                     <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "dynamic-island" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "dynamic-island" })}>Dynamic Island</button>
                   </div>
                 </div>
+                <div className="nx-row">{renderOverlayPlacement()}</div>
                 <div className="nx-row">
                   <span className="nx-row-title">Pílula em standby</span>
                   <Switch

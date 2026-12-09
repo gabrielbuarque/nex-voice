@@ -31,7 +31,7 @@ use crate::paste::{current_foreground_window_id, paste_text_safely};
 use crate::realtime::RealtimeSession;
 use crate::store::{
     get_secret, load_settings, load_wake_profile, save_settings, save_wake_profile, set_secret,
-    EngineOption, NexSettings, PasteMode, ResolvedEngine, SettingsPatch,
+    EngineOption, NexSettings, OverlayPlacement, PasteMode, ResolvedEngine, SettingsPatch,
 };
 use crate::transcribe::{transcribe_groq, transcribe_openai};
 use crate::wakeword::{build_wake_profile, extract_template_from_16k, BANDS};
@@ -245,32 +245,46 @@ fn open_settings_window(app: &AppHandle) {
     }
 }
 
+fn overlay_origin(placement: OverlayPlacement, work: (i32, i32, i32, i32), size: (i32, i32)) -> (i32, i32) {
+    let (left, top, width, height) = work;
+    let (w, h) = size;
+    let x = left + match placement {
+        OverlayPlacement::TopLeft | OverlayPlacement::BottomLeft => 0,
+        OverlayPlacement::TopRight | OverlayPlacement::BottomRight => width - w,
+        OverlayPlacement::BottomCenter => (width - w) / 2,
+    };
+    let y = top + match placement {
+        OverlayPlacement::TopLeft | OverlayPlacement::TopRight => 0,
+        _ => height - h,
+    };
+    (x, y)
+}
+
+#[cfg(test)]
+mod overlay_position_tests {
+    use super::*;
+
+    #[test]
+    fn positions_overlay_in_work_area_including_offset_displays() {
+        let work = (-1920, 40, 1920, 1040);
+        let size = (520, 260);
+        assert_eq!(overlay_origin(OverlayPlacement::TopLeft, work, size), (-1920, 40));
+        assert_eq!(overlay_origin(OverlayPlacement::TopRight, work, size), (-520, 40));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomLeft, work, size), (-1920, 820));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomRight, work, size), (-520, 820));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomCenter, work, size), (-1220, 820));
+    }
+}
+
 fn position_overlay_bottom_center(app: &AppHandle) {
     let Some(win) = app.get_webview_window("overlay") else {
         return;
     };
-    let saved = app.state::<AppState>().settings.lock().ok().and_then(|s| s.overlay_position);
-    if let (Some((x, y)), Ok(size), Ok(monitors)) = (saved, win.outer_size(), win.available_monitors()) {
-        let center_x = x as i64 + size.width as i64 / 2;
-        let bottom_y = y as i64 + size.height as i64 - 20;
-        if monitors.iter().any(|m| {
-            let p = m.position();
-            let s = m.size();
-            center_x >= p.x as i64 && center_x < p.x as i64 + s.width as i64
-                && bottom_y >= p.y as i64 && bottom_y < p.y as i64 + s.height as i64
-        }) {
-            let _ = win.set_position(PhysicalPosition::new(x, y));
-            let _ = win.set_ignore_cursor_events(true);
-            return;
-        }
-    }
+    let placement = app.state::<AppState>().settings.lock().map(|s| s.overlay_placement).unwrap_or_default();
     if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
         let work = monitor.work_area();
         let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
-        let w = size.width as i32;
-        let h = size.height as i32;
-        let x = work.position.x + (work.size.width as i32 - w) / 2;
-        let y = work.position.y + work.size.height as i32 - h;
+        let (x, y) = overlay_origin(placement, (work.position.x, work.position.y, work.size.width as i32, work.size.height as i32), (size.width as i32, size.height as i32));
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
     let _ = win.set_ignore_cursor_events(true);
@@ -1057,10 +1071,12 @@ async fn update_settings(
     patch: SettingsPatch,
 ) -> Result<NexSettings, String> {
     let mic_changed = patch.mic_name.is_some();
+    let placement_changed = patch.overlay_placement.is_some();
     let hotkey_changed = patch.hotkey.clone();
     let wake_changed = patch.wake_word_enabled.is_some()
         || patch.wake_sensitivity.is_some()
         || patch.voice_match_enabled.is_some();
+    let tray_changed = mic_changed || wake_changed || hotkey_changed.is_some() || patch.paste_mode.is_some();
 
     let prev_mic = state
         .settings
@@ -1074,6 +1090,8 @@ async fn update_settings(
         save_settings(&guard)?;
         guard.clone()
     };
+
+    if placement_changed { position_overlay_bottom_center(&app); }
 
     if mic_changed {
         if let Err(err) = start_or_restart_audio(&app, &state) {
@@ -1092,7 +1110,7 @@ async fn update_settings(
     if let Some(hk) = hotkey_changed {
         register_hotkey(&app, &state, &hk);
     }
-    rebuild_tray_menu(&app, &state);
+    if tray_changed { rebuild_tray_menu(&app, &state); }
     let _ = app.emit("settings:changed", next.clone());
     let eng = compute_engine_status(&next).await;
     let _ = app.emit("engine:statusChanged", eng);
@@ -1106,10 +1124,13 @@ async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, S
 }
 
 #[tauri::command]
-fn get_microphones(app: AppHandle, state: State<'_, AppState>) -> Vec<MicInfo> {
-    let mics = list_microphones();
-    rebuild_tray_menu(&app, &state);
-    mics
+async fn get_microphones(app: AppHandle) -> Result<Vec<MicInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mics = list_microphones();
+        let state = app.state::<AppState>();
+        rebuild_tray_menu(&app, &state);
+        mics
+    }).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1226,13 +1247,6 @@ fn overlay_contains_cursor(app: AppHandle, left: f64, top: f64, right: f64, bott
     let x = (cursor.x - origin.x as f64) / scale;
     let y = (cursor.y - origin.y as f64) / scale;
     x >= left && x <= right && y >= top && y <= bottom
-}
-
-#[tauri::command]
-fn save_overlay_position(state: State<'_, AppState>, x: i32, y: i32) -> Result<(), String> {
-    let mut settings = state.settings.lock().map_err(|_| "Lock error".to_string())?;
-    settings.overlay_position = Some((x, y));
-    save_settings(&settings)
 }
 
 #[tauri::command]
@@ -1507,7 +1521,6 @@ pub fn run() {
             cancel_wake_training,
             clear_wake_profile,
             overlay_contains_cursor,
-            save_overlay_position,
             cancel_listening,
             retry_last,
             open_settings,

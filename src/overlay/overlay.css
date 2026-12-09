@@ -27,35 +27,9 @@ body,
   pointer-events: none;
 }
 
-.nex-hud-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  pointer-events: none;
-}
-
-.nex-drag-handle {
-  pointer-events: auto;
-  width: 44px;
-  height: 13px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: grab;
-}
-
-.nex-drag-handle::after {
-  content: "";
-  display: block;
-  width: 26px;
-  height: 3px;
-  margin: auto;
-  border-radius: 3px;
-  background: rgba(180, 180, 185, 0.65);
-}
-
-.nex-drag-handle:hover::after { background: #fff; }
-.nex-drag-handle:active { cursor: grabbing; }
+.nex-stage.place-top-left, .nex-stage.place-bottom-left { align-items: flex-start; padding-left: 16px; }
+.nex-stage.place-top-right, .nex-stage.place-bottom-right { align-items: flex-end; padding-right: 16px; }
+.nex-stage.place-top-left, .nex-stage.place-top-right { justify-content: flex-start; padding-top: 16px; }
 
 .nex-simple-dot {
   width: 8px;

@@ -16,7 +16,7 @@ export interface NexSettings {
   sounds: boolean;
   showStandbyPill: boolean;
   overlayStyle: "pill" | "dynamic-island";
-  overlayPosition: [number, number] | null;
+  overlayPlacement: "bottom-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
   hotkey: string;
   onboardingDone: boolean;
   wakeWordEnabled: boolean;
@@ -99,7 +99,6 @@ export const nexApi = {
 
   overlayContainsCursor: (rect: { left: number; top: number; right: number; bottom: number }) =>
     invoke<boolean>("overlay_contains_cursor", rect),
-  saveOverlayPosition: (x: number, y: number) => invoke<void>("save_overlay_position", { x, y }),
 
   setOverlayInteractive: (interactive: boolean) =>
     getCurrentWindow().setIgnoreCursorEvents(!interactive).catch(() => {}),
