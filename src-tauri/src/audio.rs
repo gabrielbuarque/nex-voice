@@ -1,11 +1,18 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    mpsc, Arc, Mutex,
 };
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use crate::wakeword::{
+    check_wake_match, downsample_to_16k, extract_frame_features, WakeProfile, WakeSensitivity,
+    BANDS, FRAME_LEN, HOP_LEN,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,8 +93,8 @@ pub fn encode_trimmed_wav_16k(
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes());
-    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
     buf.extend_from_slice(&TARGET_RATE.to_le_bytes());
     buf.extend_from_slice(&(TARGET_RATE * 2).to_le_bytes());
     buf.extend_from_slice(&2u16.to_le_bytes());
@@ -137,7 +144,6 @@ pub fn downsample_pcm24k_base64(samples: &[f32], input_rate: u32) -> String {
     STANDARD.encode(&bytes)
 }
 
-/// Compute 16 simple vocal-band magnitudes via Goertzel so JarvisCore reacts to real voice timbre.
 fn compute_vocal_bins(frame: &[f32], sample_rate: u32) -> Vec<u8> {
     const FREQS: [f32; 16] = [
         110.0, 145.0, 190.0, 250.0, 330.0, 440.0, 580.0, 760.0, 1000.0, 1300.0, 1700.0, 2200.0,
@@ -165,9 +171,39 @@ fn compute_vocal_bins(frame: &[f32], sample_rate: u32) -> Vec<u8> {
     out
 }
 
+/// Mixes interleaved multi-channel samples into mono without losing single-channel headsets.
+#[inline]
+fn mix_channels_to_mono<T: Copy, F: Fn(T) -> f32>(data: &[T], channels: usize, to_f32: F) -> Vec<f32> {
+    let ch = channels.max(1);
+    if ch == 1 {
+        return data.iter().map(|&s| to_f32(s)).collect();
+    }
+    let mut out = Vec::with_capacity(data.len() / ch);
+    for frame in data.chunks_exact(ch) {
+        let mut best = 0.0f32;
+        let mut sum = 0.0f32;
+        for &s in frame {
+            let v = to_f32(s);
+            sum += v;
+            if v.abs() > best.abs() {
+                best = v;
+            }
+        }
+        let avg = sum / ch as f32;
+        // Preserve full amplitude when a headset mic only populates one stereo channel
+        out.push(if best.abs() > avg.abs() * 1.4 { best } else { avg });
+    }
+    out
+}
+
 pub struct RecordingState {
     pub active: bool,
+    pub training: bool,
+    pub training_samples_16k: Vec<f32>,
+    pub training_heard: bool,
+    pub training_last_speech: Instant,
     pub samples: Vec<f32>,
+    pub pcm24k_pending: Vec<f32>,
     pub sample_rate: u32,
     pub heard: bool,
     pub first_speech_idx: usize,
@@ -176,6 +212,12 @@ pub struct RecordingState {
     pub last_speech_at: Instant,
     pub noise_floor: f32,
     pub on_pcm24k: Option<Box<dyn Fn(String) + Send>>,
+    // Wake-word live detection state
+    pub wake_enabled: bool,
+    pub wake_sensitivity: WakeSensitivity,
+    pub voice_match_enabled: bool,
+    pub wake_profile: Option<WakeProfile>,
+    pub wake_cooldown_until: Instant,
 }
 
 impl Default for RecordingState {
@@ -183,7 +225,12 @@ impl Default for RecordingState {
         let now = Instant::now();
         Self {
             active: false,
+            training: false,
+            training_samples_16k: Vec::new(),
+            training_heard: false,
+            training_last_speech: now,
             samples: Vec::new(),
+            pcm24k_pending: Vec::new(),
             sample_rate: 48_000,
             heard: false,
             first_speech_idx: 0,
@@ -192,44 +239,185 @@ impl Default for RecordingState {
             last_speech_at: now,
             noise_floor: 0.008,
             on_pcm24k: None,
+            wake_enabled: true,
+            wake_sensitivity: WakeSensitivity::Medium,
+            voice_match_enabled: true,
+            wake_profile: None,
+            wake_cooldown_until: now,
         }
     }
 }
 
 pub struct AudioCaptureHandle {
     stop_flag: Arc<AtomicBool>,
+    thread: Mutex<Option<JoinHandle<()>>>,
     pub recording: Arc<Mutex<RecordingState>>,
 }
 
 impl AudioCaptureHandle {
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.thread.lock() {
+            if let Some(handle) = guard.take() {
+                // Wait briefly for WASAPI / CoreAudio stream teardown before opening another mic
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+fn pick_input_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
+    if let Ok(cfg) = device.default_input_config() {
+        return Ok(cfg);
+    }
+    // Fallback for Bluetooth Hands-Free (HFP) endpoints where default_input_config can fail
+    let ranges = device
+        .supported_input_configs()
+        .map_err(|e| format!("Falha ao consultar formatos do microfone: {e}"))?;
+    let mut best: Option<cpal::SupportedStreamConfig> = None;
+    for r in ranges {
+        let target_rate = if r.min_sample_rate().0 <= 16_000 && r.max_sample_rate().0 >= 16_000 {
+            cpal::SampleRate(16_000)
+        } else if r.min_sample_rate().0 <= 48_000 && r.max_sample_rate().0 >= 48_000 {
+            cpal::SampleRate(48_000)
+        } else {
+            r.max_sample_rate()
+        };
+        let cand = r.with_sample_rate(target_rate);
+        if best.is_none() || cand.sample_format() == cpal::SampleFormat::F32 {
+            best = Some(cand);
+        }
+    }
+    best.ok_or_else(|| "Nenhum formato de áudio compatível encontrado para este microfone.".to_string())
+}
+
+fn build_stream_for_config<P>(
+    device: &cpal::Device,
+    supported: &cpal::SupportedStreamConfig,
+    channels: usize,
+    process_mono: P,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    P: Fn(Vec<f32>) + Send + 'static,
+{
+    let config: cpal::StreamConfig = supported.clone().into();
+    match supported.sample_format() {
+        cpal::SampleFormat::F32 => device.build_input_stream(
+            &config,
+            move |data: &[f32], _| process_mono(mix_channels_to_mono(data, channels, |s| s)),
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_input_stream(
+            &config,
+            move |data: &[i16], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| s as f32 / 32768.0))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_input_stream(
+            &config,
+            move |data: &[u16], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| {
+                    (s as f32 - 32768.0) / 32768.0
+                }))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::I32 => device.build_input_stream(
+            &config,
+            move |data: &[i32], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| {
+                    s as f32 / 2_147_483_648.0
+                }))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::U32 => device.build_input_stream(
+            &config,
+            move |data: &[u32], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| {
+                    (s as f64 / 2_147_483_648.0 - 1.0) as f32
+                }))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::I8 => device.build_input_stream(
+            &config,
+            move |data: &[i8], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| s as f32 / 128.0))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::U8 => device.build_input_stream(
+            &config,
+            move |data: &[u8], _| {
+                process_mono(mix_channels_to_mono(data, channels, |s| {
+                    (s as f32 - 128.0) / 128.0
+                }))
+            },
+            |_| {},
+            None,
+        ),
+        cpal::SampleFormat::F64 => device.build_input_stream(
+            &config,
+            move |data: &[f64], _| process_mono(mix_channels_to_mono(data, channels, |s| s as f32)),
+            |_| {},
+            None,
+        ),
+        _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
     }
 }
 
 /// Starts a single native `cpal` capture thread for the chosen microphone (or system default).
-/// Emits live audio levels at ~30fps and feeds active recording buffers when listening.
-pub fn spawn_audio_capture<F>(
+/// Offloads Subsequence DTW wake-word matching to a dedicated worker thread so the audio callback
+/// never stalls, and batches Realtime PCM24k frames into ~90ms chunks for low-latency streaming.
+pub fn spawn_audio_capture<F, W>(
     preferred_mic: String,
+    initial_wake_enabled: bool,
+    initial_sensitivity: WakeSensitivity,
+    initial_voice_match: bool,
+    initial_profile: Option<WakeProfile>,
     on_level: F,
+    on_wake: W,
 ) -> Result<AudioCaptureHandle, String>
 where
     F: Fn(AudioLevelPayload) + Send + Sync + 'static,
+    W: Fn() + Send + Sync + 'static,
 {
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let recording = Arc::new(Mutex::new(RecordingState::default()));
+    let mut init_rec = RecordingState::default();
+    init_rec.wake_enabled = initial_wake_enabled;
+    init_rec.wake_sensitivity = initial_sensitivity;
+    init_rec.voice_match_enabled = initial_voice_match;
+    init_rec.wake_profile = initial_profile;
+    let recording = Arc::new(Mutex::new(init_rec));
 
     let stop_clone = stop_flag.clone();
     let rec_clone = recording.clone();
-    let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
+    let (init_tx, init_rx) = mpsc::channel::<Result<u32, String>>();
 
-    std::thread::spawn(move || {
+    let join_handle = std::thread::spawn(move || {
         let host = cpal::default_host();
         let device = if !preferred_mic.is_empty() {
-            host.input_devices()
+            let exact = host
+                .input_devices()
                 .ok()
-                .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(preferred_mic.as_str())))
-                .or_else(|| host.default_input_device())
+                .and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(preferred_mic.as_str())));
+            match exact {
+                Some(d) => Some(d),
+                None => {
+                    let _ = init_tx.send(Err(format!(
+                        "Microfone \"{preferred_mic}\" desconectado ou indisponível no Windows."
+                    )));
+                    return;
+                }
+            }
         } else {
             host.default_input_device()
         };
@@ -239,10 +427,10 @@ where
             return;
         };
 
-        let supported = match device.default_input_config() {
+        let supported = match pick_input_config(&device) {
             Ok(cfg) => cfg,
             Err(e) => {
-                let _ = init_tx.send(Err(format!("Falha ao configurar microfone: {e}")));
+                let _ = init_tx.send(Err(e));
                 return;
             }
         };
@@ -253,9 +441,84 @@ where
             st.sample_rate = sample_rate;
         }
 
+        // Dedicated worker thread for DTW wake-word analysis (keeps cpal callback lock-light and zero-stutter)
+        let (wake_tx, wake_rx) = mpsc::sync_channel::<Vec<f32>>(24);
+        let rec_worker = rec_clone.clone();
+        let stop_worker = stop_clone.clone();
+        let wake_cb = Arc::new(on_wake);
+        let wake_worker = std::thread::spawn(move || {
+            let mut pending_16k = Vec::<f32>::with_capacity(4096);
+            let mut frames = VecDeque::<[f32; BANDS]>::with_capacity(90);
+            let mut rms_q = VecDeque::<f32>::with_capacity(90);
+            let mut last_check = Instant::now();
+
+            while !stop_worker.load(Ordering::Relaxed) {
+                let chunk = match wake_rx.recv_timeout(Duration::from_millis(80)) {
+                    Ok(c) => c,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+
+                pending_16k.extend_from_slice(&chunk);
+                while pending_16k.len() >= FRAME_LEN {
+                    if let Some((feat, f_rms)) = extract_frame_features(&pending_16k[..FRAME_LEN]) {
+                        if frames.len() >= 80 {
+                            frames.pop_front();
+                            rms_q.pop_front();
+                        }
+                        frames.push_back(feat);
+                        rms_q.push_back(f_rms);
+                    }
+                    pending_16k.drain(..HOP_LEN);
+                }
+
+                if last_check.elapsed() < Duration::from_millis(65) || frames.len() < 12 {
+                    continue;
+                }
+                last_check = Instant::now();
+
+                let snapshot = rec_worker.lock().ok().and_then(|st| {
+                    if !st.active
+                        && !st.training
+                        && st.wake_enabled
+                        && Instant::now() >= st.wake_cooldown_until
+                    {
+                        st.wake_profile.clone().map(|p| {
+                            (p, st.noise_floor, st.wake_sensitivity, st.voice_match_enabled)
+                        })
+                    } else {
+                        None
+                    }
+                });
+
+                let Some((profile, noise_floor, sensitivity, voice_match)) = snapshot else {
+                    frames.clear();
+                    rms_q.clear();
+                    pending_16k.clear();
+                    continue;
+                };
+
+                let f_vec: Vec<[f32; BANDS]> = frames.iter().copied().collect();
+                let r_vec: Vec<f32> = rms_q.iter().copied().collect();
+                if check_wake_match(&profile, &f_vec, &r_vec, noise_floor, sensitivity, voice_match)
+                    .is_some()
+                {
+                    frames.clear();
+                    rms_q.clear();
+                    pending_16k.clear();
+                    if let Ok(mut st) = rec_worker.lock() {
+                        st.wake_cooldown_until = Instant::now() + Duration::from_millis(1600);
+                    }
+                    wake_cb();
+                }
+            }
+        });
+
         let last_emit = Arc::new(Mutex::new(Instant::now()));
         let rec_cb = rec_clone.clone();
         let emit_cb = Arc::new(on_level);
+        // Batch ~90ms of mono audio per WebSocket append frame (~11 frames/s instead of ~100/s)
+        let batch_threshold = ((sample_rate as usize) * 90 / 1000).max(512);
 
         let process_mono = move |mono: Vec<f32>| {
             if mono.is_empty() {
@@ -264,12 +527,23 @@ where
             let sum_sq: f32 = mono.iter().map(|s| s * s).sum();
             let rms = (sum_sq / mono.len() as f32).sqrt();
 
+            let mut wake_pcm16: Option<Vec<f32>> = None;
+
             if let Ok(mut st) = rec_cb.lock() {
-                if !st.active {
-                    // Gently adapt baseline noise floor in standby (handles fans & room hum)
-                    st.noise_floor = (st.noise_floor * 0.96 + rms * 0.04).clamp(0.004, 0.055);
-                } else {
-                    let speech_thresh = (st.noise_floor * 2.4).max(0.014);
+                if st.training {
+                    let speech_thresh = (st.noise_floor * 2.1).max(0.012);
+                    let pcm16 = downsample_to_16k(&mono, st.sample_rate);
+                    st.training_samples_16k.extend_from_slice(&pcm16);
+                    if st.training_samples_16k.len() > 16_000 * 4 {
+                        let excess = st.training_samples_16k.len() - 16_000 * 4;
+                        st.training_samples_16k.drain(..excess);
+                    }
+                    if rms >= speech_thresh {
+                        st.training_heard = true;
+                        st.training_last_speech = Instant::now();
+                    }
+                } else if st.active {
+                    let speech_thresh = (st.noise_floor * 2.3).max(0.013);
                     let start_idx = st.samples.len();
                     st.samples.extend_from_slice(&mono);
                     if rms >= speech_thresh {
@@ -280,13 +554,34 @@ where
                         st.last_speech_idx = st.samples.len();
                         st.last_speech_at = Instant::now();
                     }
-                    if let Some(ref cb) = st.on_pcm24k {
-                        let b64 = downsample_pcm24k_base64(&mono, st.sample_rate);
-                        if !b64.is_empty() {
-                            cb(b64);
+                    if st.on_pcm24k.is_some() {
+                        st.pcm24k_pending.extend_from_slice(&mono);
+                        if st.pcm24k_pending.len() >= batch_threshold {
+                            let sr = st.sample_rate;
+                            let batch = std::mem::take(&mut st.pcm24k_pending);
+                            if let Some(ref cb) = st.on_pcm24k {
+                                let b64 = downsample_pcm24k_base64(&batch, sr);
+                                if !b64.is_empty() {
+                                    cb(b64);
+                                }
+                            }
                         }
                     }
+                } else {
+                    if rms < (st.noise_floor * 2.0).max(0.025) {
+                        st.noise_floor = (st.noise_floor * 0.97 + rms * 0.03).clamp(0.004, 0.05);
+                    }
+                    if st.wake_enabled
+                        && st.wake_profile.is_some()
+                        && Instant::now() >= st.wake_cooldown_until
+                    {
+                        wake_pcm16 = Some(downsample_to_16k(&mono, st.sample_rate));
+                    }
                 }
+            }
+
+            if let Some(pcm16) = wake_pcm16 {
+                let _ = wake_tx.try_send(pcm16);
             }
 
             let should_emit = last_emit
@@ -308,57 +603,7 @@ where
             }
         };
 
-        let config: cpal::StreamConfig = supported.clone().into();
-        let stream_res = match supported.sample_format() {
-            cpal::SampleFormat::F32 => {
-                let proc = process_mono;
-                device.build_input_stream(
-                    &config,
-                    move |data: &[f32], _| {
-                        let mono: Vec<f32> = data.chunks(channels).map(|c| c[0]).collect();
-                        proc(mono);
-                    },
-                    |_| {},
-                    None,
-                )
-            }
-            cpal::SampleFormat::I16 => {
-                let proc = process_mono;
-                device.build_input_stream(
-                    &config,
-                    move |data: &[i16], _| {
-                        let mono: Vec<f32> = data
-                            .chunks(channels)
-                            .map(|c| c[0] as f32 / 32768.0)
-                            .collect();
-                        proc(mono);
-                    },
-                    |_| {},
-                    None,
-                )
-            }
-            cpal::SampleFormat::U16 => {
-                let proc = process_mono;
-                device.build_input_stream(
-                    &config,
-                    move |data: &[u16], _| {
-                        let mono: Vec<f32> = data
-                            .chunks(channels)
-                            .map(|c| (c[0] as f32 - 32768.0) / 32768.0)
-                            .collect();
-                        proc(mono);
-                    },
-                    |_| {},
-                    None,
-                )
-            }
-            _ => {
-                let _ = init_tx.send(Err("Formato de áudio não suportado.".to_string()));
-                return;
-            }
-        };
-
-        let stream = match stream_res {
+        let stream = match build_stream_for_config(&device, &supported, channels, process_mono) {
             Ok(s) => s,
             Err(e) => {
                 let _ = init_tx.send(Err(format!("Falha ao abrir microfone: {e}")));
@@ -374,9 +619,10 @@ where
         let _ = init_tx.send(Ok(sample_rate));
 
         while !stop_clone.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(25));
         }
         drop(stream);
+        let _ = wake_worker.join();
     });
 
     init_rx
@@ -385,6 +631,7 @@ where
 
     Ok(AudioCaptureHandle {
         stop_flag,
+        thread: Mutex::new(Some(join_handle)),
         recording,
     })
 }

@@ -54,16 +54,12 @@ pub fn paste_text_safely(
     mode: PasteMode,
     expected_window: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(expected) = expected_window {
-        if let Some(current) = current_foreground_window_id() {
-            if current != expected {
-                // Copy to clipboard so user doesn't lose the dictation, but refuse to auto-paste/send into wrong app
-                if let Ok(mut cb) = Clipboard::new() {
-                    let _ = cb.set_text(text.to_string());
-                }
-                return Err("Você trocou de janela — texto copiado no Ctrl+V".to_string());
-            }
+    let current = current_foreground_window_id();
+    if expected_window.is_none() || current.as_deref() != expected_window {
+        if let Ok(mut cb) = Clipboard::new() {
+            let _ = cb.set_text(text.to_string());
         }
+        return Err("Não foi possível confirmar a janela original — texto copiado para colar".to_string());
     }
 
     let mut clipboard = Clipboard::new().map_err(|e| format!("Clipboard indisponível: {e}"))?;

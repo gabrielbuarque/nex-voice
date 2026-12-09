@@ -4,10 +4,13 @@ mod paste;
 mod realtime;
 mod store;
 mod transcribe;
+mod dictionary;
+mod polish;
+mod wakeword;
 
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -15,15 +18,23 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::audio::{encode_trimmed_wav_16k, list_microphones, spawn_audio_capture, AudioCaptureHandle, CapturedAudio, MicInfo};
-use crate::auth::{disconnect_chatgpt_oauth, get_chatgpt_status, start_chatgpt_oauth_login, ChatGptAuthStatus};
+use crate::audio::{
+    downsample_pcm24k_base64, encode_trimmed_wav_16k, list_microphones, spawn_audio_capture,
+    AudioCaptureHandle, CapturedAudio, MicInfo,
+};
+use crate::auth::{
+    disconnect_chatgpt_oauth, get_chatgpt_status, start_chatgpt_oauth_login, ChatGptAuthStatus,
+};
 use crate::paste::{current_foreground_window_id, paste_text_safely};
 use crate::realtime::RealtimeSession;
 use crate::store::{
-    get_secret, load_settings, save_settings, set_secret, EngineOption, NexSettings, PasteMode,
-    ResolvedEngine, SettingsPatch,
+    get_secret, load_settings, load_wake_profile, save_settings, save_wake_profile, set_secret,
+    EngineOption, NexSettings, PasteMode, ResolvedEngine, SettingsPatch,
 };
 use crate::transcribe::{transcribe_groq, transcribe_openai};
+use crate::wakeword::{build_wake_profile, extract_template_from_16k, BANDS};
+
+const TRAINING_TOTAL: usize = 5;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,13 +49,23 @@ pub struct EngineStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceUiEvent {
-    pub phase: String, // "standby" | "listening" | "transcribing" | "sent" | "error"
+    pub phase: String,
     pub status: String,
     pub preview: String,
     pub countdown: f32,
     pub latency_ms: Option<u64>,
     pub engine: Option<String>,
     pub can_retry: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingEvent {
+    pub active: bool,
+    pub step: usize,
+    pub total: usize,
+    pub hint: String,
+    pub completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,11 +84,21 @@ struct ActiveSession {
     realtime: Option<Arc<RealtimeSession>>,
 }
 
+struct FailedCapture {
+    audio: CapturedAudio,
+    expected_window: Option<String>,
+}
+
+struct TrainingSession {
+    templates: Vec<Vec<[f32; BANDS]>>,
+}
+
 pub struct AppState {
     settings: Mutex<NexSettings>,
     audio: Mutex<Option<AudioCaptureHandle>>,
     session: Mutex<Option<ActiveSession>>,
-    last_failed: Mutex<Option<CapturedAudio>>,
+    training: Mutex<Option<TrainingSession>>,
+    last_failed: Mutex<Option<FailedCapture>>,
     processing: Mutex<bool>,
     current_hotkey: Mutex<Option<Shortcut>>,
 }
@@ -78,6 +109,7 @@ impl AppState {
             settings: Mutex::new(load_settings()),
             audio: Mutex::new(None),
             session: Mutex::new(None),
+            training: Mutex::new(None),
             last_failed: Mutex::new(None),
             processing: Mutex::new(false),
             current_hotkey: Mutex::new(None),
@@ -87,6 +119,10 @@ impl AppState {
 
 fn emit_ui(app: &AppHandle, ev: VoiceUiEvent) {
     let _ = app.emit("voice:state", ev);
+}
+
+fn emit_training(app: &AppHandle, ev: TrainingEvent) {
+    let _ = app.emit("voice:training", ev);
 }
 
 async fn compute_engine_status(settings: &NexSettings) -> EngineStatus {
@@ -120,12 +156,24 @@ async fn compute_engine_status(settings: &NexSettings) -> EngineStatus {
     }
 }
 
-fn start_or_restart_audio(app: &AppHandle, state: &AppState) {
-    let mic_name = state
-        .settings
-        .lock()
-        .map(|s| s.mic_name.clone())
-        .unwrap_or_default();
+fn sync_wake_settings_to_audio(state: &AppState) {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let profile = load_wake_profile();
+    if let Ok(ag) = state.audio.lock() {
+        if let Some(ref handle) = *ag {
+            if let Ok(mut rec) = handle.recording.lock() {
+                rec.wake_enabled = settings.wake_word_enabled;
+                rec.wake_sensitivity = settings.wake_sensitivity;
+                rec.voice_match_enabled = settings.voice_match_enabled;
+                rec.wake_profile = profile;
+            }
+        }
+    }
+}
+
+fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let profile = load_wake_profile();
 
     if let Ok(mut guard) = state.audio.lock() {
         if let Some(old) = guard.take() {
@@ -133,10 +181,21 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) {
         }
     }
 
-    let app_clone = app.clone();
-    match spawn_audio_capture(mic_name, move |level_payload| {
-        let _ = app_clone.emit("voice:level", level_payload);
-    }) {
+    let app_level = app.clone();
+    let app_wake = app.clone();
+    match spawn_audio_capture(
+        settings.mic_name,
+        settings.wake_word_enabled,
+        settings.wake_sensitivity,
+        settings.voice_match_enabled,
+        profile,
+        move |level_payload| {
+            let _ = app_level.emit("voice:level", level_payload);
+        },
+        move || {
+            begin_or_finish_listening(app_wake.clone());
+        },
+    ) {
         Ok(handle) => {
             if let Ok(mut guard) = state.audio.lock() {
                 *guard = Some(handle);
@@ -153,13 +212,14 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) {
                     can_retry: false,
                 },
             );
+            Ok(())
         }
         Err(err) => {
             emit_ui(
                 app,
                 VoiceUiEvent {
                     phase: "error".into(),
-                    status: err,
+                    status: err.clone(),
                     preview: String::new(),
                     countdown: 0.0,
                     latency_ms: None,
@@ -167,6 +227,7 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) {
                     can_retry: false,
                 },
             );
+            Err(err)
         }
     }
 }
@@ -187,7 +248,7 @@ fn position_overlay_bottom_center(app: &AppHandle) {
         let work = monitor.work_area();
         let scale = monitor.scale_factor();
         let w = (520.0 * scale) as i32;
-        let h = (120.0 * scale) as i32;
+        let h = (260.0 * scale) as i32;
         let x = work.position.x + (work.size.width as i32 - w) / 2;
         let y = work.position.y + work.size.height as i32 - h;
         let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -199,11 +260,7 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
     let Some(tray) = app.tray_by_id("main-tray") else {
         return;
     };
-    let settings = state
-        .settings
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default();
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let mics = list_microphones();
 
     let Ok(talk_item) = MenuItem::with_id(
@@ -211,6 +268,21 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
         "talk",
         format!("Falar agora ({})", settings.hotkey),
         true,
+        None::<&str>,
+    ) else {
+        return;
+    };
+
+    let Ok(wake_item) = CheckMenuItem::with_id(
+        app,
+        "wake::toggle",
+        if settings.wake_profile_samples > 0 {
+            "Escutar \"Oi Nex\" (mãos livres)".to_string()
+        } else {
+            "Treinar \"Oi Nex\" (0/5)…".to_string()
+        },
+        true,
+        settings.wake_word_enabled && settings.wake_profile_samples > 0,
         None::<&str>,
     ) else {
         return;
@@ -274,12 +346,8 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
     ) else {
         return;
     };
-    let Ok(mode_submenu) = Submenu::with_items(
-        app,
-        "Ao terminar",
-        true,
-        &[&mode_paste, &mode_enter],
-    ) else {
+    let Ok(mode_submenu) = Submenu::with_items(app, "Ao terminar", true, &[&mode_paste, &mode_enter])
+    else {
         return;
     };
 
@@ -296,6 +364,7 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
         app,
         &[
             &talk_item,
+            &wake_item,
             &sep1,
             &mic_submenu,
             &mode_submenu,
@@ -312,14 +381,17 @@ fn begin_or_finish_listening(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
 
-        // If already listening, finish & transcribe immediately
+        // Ignore while training voice
+        if state.training.lock().map(|g| g.is_some()).unwrap_or(false) {
+            return;
+        }
+
         let is_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
         if is_listening {
             finish_listening(app.clone()).await;
             return;
         }
 
-        // Ignore if transcribing right now
         if state.processing.lock().map(|g| *g).unwrap_or(false) {
             return;
         }
@@ -343,7 +415,6 @@ fn begin_or_finish_listening(app: AppHandle) {
             return;
         }
 
-        // Snapshot target foreground window at start so we never paste into wrong app later
         let expected_window = current_foreground_window_id();
 
         let realtime = if status.active_engine == ResolvedEngine::ChatgptRealtime {
@@ -366,7 +437,6 @@ fn begin_or_finish_listening(app: AppHandle) {
             None
         };
 
-        // Attach audio forwarding to RealtimeSession cleanly using Arc
         let rt_arc = realtime.map(Arc::new);
         if let Ok(audio_guard) = state.audio.lock() {
             if let Some(ref handle) = *audio_guard {
@@ -374,6 +444,7 @@ fn begin_or_finish_listening(app: AppHandle) {
                     let now = Instant::now();
                     rec.active = true;
                     rec.samples.clear();
+                    rec.pcm24k_pending.clear();
                     rec.heard = false;
                     rec.first_speech_idx = 0;
                     rec.last_speech_idx = 0;
@@ -412,12 +483,11 @@ fn begin_or_finish_listening(app: AppHandle) {
             },
         );
 
-        // Background silence watcher for this session (respects 600ms anti-anxiety bar delay)
         let app_watch = app.clone();
         let delay_ms = settings.silence_delay_ms;
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(75)).await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 let state = app_watch.state::<AppState>();
                 let still_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
                 if !still_listening {
@@ -441,14 +511,18 @@ fn begin_or_finish_listening(app: AppHandle) {
                 };
 
                 if heard && silence_ms >= 600 && silence_ms < delay_ms {
-                    let progress = ((silence_ms - 600) as f32 / (delay_ms.saturating_sub(600).max(200)) as f32)
+                    let progress = ((silence_ms - 600) as f32
+                        / (delay_ms.saturating_sub(600).max(200)) as f32)
                         .clamp(0.0, 1.0);
                     let _ = app_watch.emit("voice:countdown", progress);
                 } else {
                     let _ = app_watch.emit("voice:countdown", 0.0f32);
                 }
 
-                if (heard && silence_ms >= delay_ms) || (!heard && total_ms > 12_000) || total_ms > 120_000 {
+                if (heard && silence_ms >= delay_ms)
+                    || (!heard && total_ms >= 2_000)
+                    || total_ms > 120_000
+                {
                     finish_listening(app_watch.clone()).await;
                     break;
                 }
@@ -475,8 +549,20 @@ async fn finish_listening(app: AppHandle) {
         .and_then(|ag| {
             ag.as_ref().and_then(|h| {
                 h.recording.lock().ok().map(|mut r| {
+                    // Flush trailing batched PCM24k audio before committing Realtime stream
+                    if !r.pcm24k_pending.is_empty() {
+                        let sr = r.sample_rate;
+                        let tail = std::mem::take(&mut r.pcm24k_pending);
+                        if let Some(ref cb) = r.on_pcm24k {
+                            let b64 = downsample_pcm24k_base64(&tail, sr);
+                            if !b64.is_empty() {
+                                cb(b64);
+                            }
+                        }
+                    }
                     r.active = false;
                     r.on_pcm24k = None;
+                    r.wake_cooldown_until = Instant::now() + Duration::from_millis(1200);
                     CapturedAudio {
                         samples: std::mem::take(&mut r.samples),
                         sample_rate: r.sample_rate,
@@ -505,8 +591,8 @@ async fn finish_listening(app: AppHandle) {
         emit_ui(
             &app,
             VoiceUiEvent {
-                phase: "standby".into(),
-                status: "Pronto".into(),
+                phase: "error".into(),
+                status: "Nenhuma fala detectada".into(),
                 preview: String::new(),
                 countdown: 0.0,
                 latency_ms: None,
@@ -514,6 +600,19 @@ async fn finish_listening(app: AppHandle) {
                 can_retry: false,
             },
         );
+        let notice_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let state = notice_app.state::<AppState>();
+            let idle = state.session.lock().map(|s| s.is_none()).unwrap_or(false)
+                && state.processing.lock().map(|p| !*p).unwrap_or(false);
+            if idle {
+                emit_ui(&notice_app, VoiceUiEvent {
+                    phase: "standby".into(), status: "Pronto".into(), preview: String::new(),
+                    countdown: 0.0, latency_ms: None, engine: None, can_retry: false,
+                });
+            }
+        });
         return;
     }
 
@@ -538,7 +637,6 @@ async fn finish_listening(app: AppHandle) {
                         Ok((text, ms, "chatgpt-realtime".into()))
                     }
                     Err(rt_err) => {
-                        // Automatic fallback to Groq if user has Groq key configured
                         if get_secret("groq_api_key").is_some() {
                             let wav = encode_trimmed_wav_16k(
                                 &captured.samples,
@@ -584,14 +682,14 @@ async fn finish_listening(app: AppHandle) {
         ResolvedEngine::None => Err("Nenhum motor configurado.".into()),
     };
 
-    if let Ok(mut p) = state.processing.lock() {
-        *p = false;
-    }
-
     match result {
         Ok((text, latency_ms, engine_name)) if !text.trim().is_empty() => {
-            let clean = text.trim().to_string();
-            // Check if Settings onboarding sandbox is focused: deliver without Enter
+            let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+            let polish_started = Instant::now();
+            let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            let latency_ms = latency_ms.saturating_add(polish_started.elapsed().as_millis() as u64);
+            let review_failed = polish_error.is_some();
+            let clean = dictionary::apply(&polished, &settings.dictionary);
             let onboarding_open = state
                 .settings
                 .lock()
@@ -611,6 +709,7 @@ async fn finish_listening(app: AppHandle) {
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
 
+            if let Ok(mut p) = state.processing.lock() { *p = false; }
             match paste_res {
                 Ok(()) => {
                     if let Ok(mut f) = state.last_failed.lock() {
@@ -628,7 +727,7 @@ async fn finish_listening(app: AppHandle) {
                         &app,
                         VoiceUiEvent {
                             phase: "sent".into(),
-                            status: "Enviado".into(),
+                            status: polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into()),
                             preview: clean,
                             countdown: 0.0,
                             latency_ms: Some(latency_ms),
@@ -638,7 +737,7 @@ async fn finish_listening(app: AppHandle) {
                     );
                     let app_reset = app.clone();
                     tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        tokio::time::sleep(Duration::from_millis(if review_failed { 6000 } else { 1500 })).await;
                         let st = app_reset.state::<AppState>();
                         let busy = st.session.lock().map(|g| g.is_some()).unwrap_or(false)
                             || st.processing.lock().map(|g| *g).unwrap_or(false);
@@ -675,6 +774,7 @@ async fn finish_listening(app: AppHandle) {
             }
         }
         Ok(_) => {
+            if let Ok(mut p) = state.processing.lock() { *p = false; }
             emit_ui(
                 &app,
                 VoiceUiEvent {
@@ -689,8 +789,9 @@ async fn finish_listening(app: AppHandle) {
             );
         }
         Err(err) => {
+            if let Ok(mut p) = state.processing.lock() { *p = false; }
             if let Ok(mut f) = state.last_failed.lock() {
-                *f = Some(captured);
+                *f = Some(FailedCapture { audio: captured, expected_window: active.expected_window.clone() });
             }
             emit_ui(
                 &app,
@@ -706,6 +807,195 @@ async fn finish_listening(app: AppHandle) {
             );
         }
     }
+}
+
+fn begin_wake_training_internal(app: AppHandle) {
+    let state = app.state::<AppState>();
+
+    // Cancel any active dictation first
+    if let Ok(mut sess) = state.session.lock() {
+        if let Some(active) = sess.take() {
+            if let Some(rt) = active.realtime {
+                rt.cancel();
+            }
+        }
+    }
+
+    if let Ok(mut tr) = state.training.lock() {
+        *tr = Some(TrainingSession {
+            templates: Vec::with_capacity(TRAINING_TOTAL),
+        });
+    }
+
+    if let Ok(ag) = state.audio.lock() {
+        if let Some(ref handle) = *ag {
+            if let Ok(mut rec) = handle.recording.lock() {
+                rec.active = false;
+                rec.on_pcm24k = None;
+                rec.training = true;
+                rec.training_samples_16k.clear();
+                rec.training_heard = false;
+                rec.training_last_speech = Instant::now();
+            }
+        }
+    }
+
+    emit_training(
+        &app,
+        TrainingEvent {
+            active: true,
+            step: 0,
+            total: TRAINING_TOTAL,
+            hint: "Diga \"Oi Nex\" naturalmente no seu microfone".into(),
+            completed: false,
+        },
+    );
+
+    // Watch training speech bursts and advance through the 5 enrollments automatically
+    let app_watch = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let state = app_watch.state::<AppState>();
+            let is_active = state.training.lock().map(|g| g.is_some()).unwrap_or(false);
+            if !is_active {
+                break;
+            }
+
+            let ready_pcm = state.audio.lock().ok().and_then(|ag| {
+                ag.as_ref().and_then(|h| {
+                    h.recording.lock().ok().and_then(|mut r| {
+                        if r.training
+                            && r.training_heard
+                            && r.training_last_speech.elapsed() >= Duration::from_millis(380)
+                        {
+                            r.training_heard = false;
+                            Some(std::mem::take(&mut r.training_samples_16k))
+                        } else {
+                            None
+                        }
+                    })
+                })
+            });
+
+            let Some(pcm16) = ready_pcm else {
+                continue;
+            };
+
+            let Some(template) = extract_template_from_16k(&pcm16) else {
+                let step = state
+                    .training
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|t| t.templates.len()))
+                    .unwrap_or(0);
+                emit_training(
+                    &app_watch,
+                    TrainingEvent {
+                        active: true,
+                        step,
+                        total: TRAINING_TOTAL,
+                        hint: "Ficou baixo demais — pode repetir \"Oi Nex\"?".into(),
+                        completed: false,
+                    },
+                );
+                continue;
+            };
+
+            let mut finished_templates: Option<Vec<Vec<[f32; BANDS]>>> = None;
+            let mut next_step = 0usize;
+
+            if let Ok(mut tr) = state.training.lock() {
+                if let Some(ref mut sess) = *tr {
+                    sess.templates.push(template);
+                    next_step = sess.templates.len();
+                    if next_step >= TRAINING_TOTAL {
+                        finished_templates = Some(std::mem::take(&mut sess.templates));
+                        *tr = None;
+                    }
+                }
+            }
+
+            if let Some(templates) = finished_templates {
+                if let Ok(ag) = state.audio.lock() {
+                    if let Some(ref handle) = *ag {
+                        if let Ok(mut rec) = handle.recording.lock() {
+                            rec.training = false;
+                            rec.training_samples_16k.clear();
+                            rec.training_heard = false;
+                            rec.wake_cooldown_until = Instant::now() + Duration::from_millis(1200);
+                        }
+                    }
+                }
+
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+
+                if let Some(profile) = build_wake_profile(templates, now_ms) {
+                    let count = profile.sample_count;
+                    let _ = save_wake_profile(Some(&profile));
+                    if let Ok(mut s) = state.settings.lock() {
+                        s.wake_profile_samples = count;
+                        s.wake_word_enabled = true;
+                        let _ = save_settings(&s);
+                        let _ = app_watch.emit("settings:changed", s.clone());
+                    }
+                    sync_wake_settings_to_audio(&state);
+                    rebuild_tray_menu(&app_watch, &state);
+                }
+
+                emit_training(
+                    &app_watch,
+                    TrainingEvent {
+                        active: false,
+                        step: TRAINING_TOTAL,
+                        total: TRAINING_TOTAL,
+                        hint: "Voz calibrada! Agora é só falar \"Oi Nex\".".into(),
+                        completed: true,
+                    },
+                );
+                break;
+            } else {
+                emit_training(
+                    &app_watch,
+                    TrainingEvent {
+                        active: true,
+                        step: next_step,
+                        total: TRAINING_TOTAL,
+                        hint: "Boa! Fale a próxima variação.".into(),
+                        completed: false,
+                    },
+                );
+            }
+        }
+    });
+}
+
+fn cancel_wake_training_internal(app: &AppHandle, state: &AppState) {
+    if let Ok(mut tr) = state.training.lock() {
+        *tr = None;
+    }
+    if let Ok(ag) = state.audio.lock() {
+        if let Some(ref handle) = *ag {
+            if let Ok(mut rec) = handle.recording.lock() {
+                rec.training = false;
+                rec.training_samples_16k.clear();
+                rec.training_heard = false;
+            }
+        }
+    }
+    emit_training(
+        app,
+        TrainingEvent {
+            active: false,
+            step: 0,
+            total: TRAINING_TOTAL,
+            hint: String::new(),
+            completed: false,
+        },
+    );
 }
 
 fn register_hotkey(app: &AppHandle, state: &AppState, hotkey_str: &str) {
@@ -731,7 +1021,7 @@ fn register_hotkey(app: &AppHandle, state: &AppState, hotkey_str: &str) {
 }
 
 // =========================================================================
-// Tauri Commands (typed IPC)
+// Tauri Commands
 // =========================================================================
 
 #[tauri::command]
@@ -747,14 +1037,36 @@ async fn update_settings(
 ) -> Result<NexSettings, String> {
     let mic_changed = patch.mic_name.is_some();
     let hotkey_changed = patch.hotkey.clone();
+    let wake_changed = patch.wake_word_enabled.is_some()
+        || patch.wake_sensitivity.is_some()
+        || patch.voice_match_enabled.is_some();
+
+    let prev_mic = state
+        .settings
+        .lock()
+        .map(|s| s.mic_name.clone())
+        .unwrap_or_default();
+
     let next = {
         let mut guard = state.settings.lock().map_err(|_| "Lock error".to_string())?;
         guard.apply_patch(patch);
         save_settings(&guard)?;
         guard.clone()
     };
+
     if mic_changed {
-        start_or_restart_audio(&app, &state);
+        if let Err(err) = start_or_restart_audio(&app, &state) {
+            if let Ok(mut guard) = state.settings.lock() {
+                guard.mic_name = prev_mic;
+                let _ = save_settings(&guard);
+                let _ = app.emit("settings:changed", guard.clone());
+            }
+            let _ = start_or_restart_audio(&app, &state);
+            rebuild_tray_menu(&app, &state);
+            return Err(err);
+        }
+    } else if wake_changed {
+        sync_wake_settings_to_audio(&state);
     }
     if let Some(hk) = hotkey_changed {
         register_hotkey(&app, &state, &hk);
@@ -773,8 +1085,10 @@ async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, S
 }
 
 #[tauri::command]
-fn get_microphones() -> Vec<MicInfo> {
-    list_microphones()
+fn get_microphones(app: AppHandle, state: State<'_, AppState>) -> Vec<MicInfo> {
+    let mics = list_microphones();
+    rebuild_tray_menu(&app, &state);
+    mics
 }
 
 #[tauri::command]
@@ -796,7 +1110,10 @@ async fn save_api_key(
 }
 
 #[tauri::command]
-async fn login_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<ChatGptAuthStatus, String> {
+async fn login_chatgpt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatGptAuthStatus, String> {
     let auth_status = start_chatgpt_oauth_login().await?;
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let status = compute_engine_status(&settings).await;
@@ -805,7 +1122,10 @@ async fn login_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<Cha
 }
 
 #[tauri::command]
-async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<ChatGptAuthStatus, String> {
+async fn logout_chatgpt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatGptAuthStatus, String> {
     disconnect_chatgpt_oauth();
     let auth_status = get_chatgpt_status().await;
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
@@ -817,6 +1137,42 @@ async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<Ch
 #[tauri::command]
 fn toggle_listening(app: AppHandle) {
     begin_or_finish_listening(app);
+}
+
+#[tauri::command]
+fn start_wake_training(app: AppHandle) {
+    begin_wake_training_internal(app);
+}
+
+#[tauri::command]
+fn cancel_wake_training(app: AppHandle, state: State<'_, AppState>) {
+    cancel_wake_training_internal(&app, &state);
+}
+
+#[tauri::command]
+fn clear_wake_profile(app: AppHandle, state: State<'_, AppState>) -> Result<NexSettings, String> {
+    save_wake_profile(None)?;
+    let next = {
+        let mut s = state.settings.lock().map_err(|_| "Lock error".to_string())?;
+        s.wake_profile_samples = 0;
+        save_settings(&s)?;
+        s.clone()
+    };
+    sync_wake_settings_to_audio(&state);
+    rebuild_tray_menu(&app, &state);
+    let _ = app.emit("settings:changed", next.clone());
+    Ok(next)
+}
+
+// The overlay starts click-through, so DOM mouseenter cannot enable hit testing.
+// Compare the native cursor position with the rendered control bounds instead.
+#[tauri::command]
+fn overlay_contains_cursor(app: AppHandle, left: f64, top: f64, right: f64, bottom: f64) -> bool {
+    let Some(window) = app.get_webview_window("overlay") else { return false; };
+    let (Ok(cursor), Ok(origin), Ok(scale)) = (window.cursor_position(), window.inner_position(), window.scale_factor()) else { return false; };
+    let x = (cursor.x - origin.x as f64) / scale;
+    let y = (cursor.y - origin.y as f64) / scale;
+    x >= left && x <= right && y >= top && y <= bottom
 }
 
 #[tauri::command]
@@ -834,6 +1190,7 @@ fn cancel_listening(app: AppHandle, state: State<'_, AppState>) {
                 r.active = false;
                 r.on_pcm24k = None;
                 r.samples.clear();
+                r.pcm24k_pending.clear();
             }
         }
     }
@@ -854,11 +1211,12 @@ fn cancel_listening(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let saved = state.last_failed.lock().ok().and_then(|mut g| g.take());
-    let Some(captured) = saved else {
+    let Some(failed) = saved else {
         begin_or_finish_listening(app);
         return Ok(());
     };
 
+    let FailedCapture { audio: captured, expected_window } = failed;
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     emit_ui(
         &app,
@@ -894,15 +1252,23 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
 
     match res {
         Ok((text, latency_ms, eng)) if !text.trim().is_empty() => {
+            let polish_started = Instant::now();
+            let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            let latency_ms = latency_ms.saturating_add(polish_started.elapsed().as_millis() as u64);
+            let txt = dictionary::apply(&polished, &settings.dictionary);
             let mode = settings.paste_mode;
-            let txt = text.trim().to_string();
             let txt_c = txt.clone();
-            let _ = tokio::task::spawn_blocking(move || paste_text_safely(&txt_c, mode, None)).await;
+            let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&txt_c, mode, expected_window.as_deref()))
+                .await.unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(err) = paste_result {
+                emit_ui(&app, VoiceUiEvent { phase: "error".into(), status: err, preview: String::new(), countdown: 0.0, latency_ms: None, engine: None, can_retry: false });
+                return Ok(());
+            }
             emit_ui(
                 &app,
                 VoiceUiEvent {
                     phase: "sent".into(),
-                    status: "Enviado".into(),
+                    status: polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into()),
                     preview: txt,
                     countdown: 0.0,
                     latency_ms: Some(latency_ms),
@@ -914,7 +1280,7 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         }
         Err(err) => {
             if let Ok(mut f) = state.last_failed.lock() {
-                *f = Some(captured);
+                *f = Some(FailedCapture { audio: captured, expected_window });
             }
             emit_ui(
                 &app,
@@ -957,7 +1323,6 @@ pub fn run() {
 
             position_overlay_bottom_center(&handle);
 
-            // Hide settings window on close instead of quitting the background voice app
             if let Some(settings_win) = app.get_webview_window("settings") {
                 let win_clone = settings_win.clone();
                 settings_win.on_window_event(move |event| {
@@ -968,7 +1333,6 @@ pub fn run() {
                 });
             }
 
-            // Build System Tray with 1-click microphone switcher
             let icon = app.default_window_icon().cloned();
             let mut tray_builder = TrayIconBuilder::with_id("main-tray").tooltip("Nex Voice");
             if let Some(ic) = icon {
@@ -980,6 +1344,23 @@ pub fn run() {
                     let state = app.state::<AppState>();
                     if id == "talk" {
                         begin_or_finish_listening(app.clone());
+                    } else if id == "wake::toggle" {
+                        let has_profile = state
+                            .settings
+                            .lock()
+                            .map(|s| s.wake_profile_samples > 0)
+                            .unwrap_or(false);
+                        if !has_profile {
+                            begin_wake_training_internal(app.clone());
+                        } else {
+                            if let Ok(mut s) = state.settings.lock() {
+                                s.wake_word_enabled = !s.wake_word_enabled;
+                                let _ = save_settings(&s);
+                                let _ = app.emit("settings:changed", s.clone());
+                            }
+                            sync_wake_settings_to_audio(&state);
+                            rebuild_tray_menu(app, &state);
+                        }
                     } else if id == "open" {
                         open_settings_window(app);
                     } else if id == "quit" {
@@ -1000,7 +1381,7 @@ pub fn run() {
                             let _ = save_settings(&s);
                             let _ = app.emit("settings:changed", s.clone());
                         }
-                        start_or_restart_audio(app, &state);
+                        let _ = start_or_restart_audio(app, &state);
                         rebuild_tray_menu(app, &state);
                     } else if id == "mode::paste" || id == "mode::paste-enter" {
                         let mode = if id == "mode::paste-enter" {
@@ -1032,7 +1413,7 @@ pub fn run() {
 
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
-            start_or_restart_audio(&handle, &state);
+            let _ = start_or_restart_audio(&handle, &state);
 
             if !settings.onboarding_done {
                 open_settings_window(&handle);
@@ -1049,6 +1430,10 @@ pub fn run() {
             login_chatgpt,
             logout_chatgpt,
             toggle_listening,
+            start_wake_training,
+            cancel_wake_training,
+            clear_wake_profile,
+            overlay_contains_cursor,
             cancel_listening,
             retry_last,
             open_settings,

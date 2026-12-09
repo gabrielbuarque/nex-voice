@@ -1,22 +1,29 @@
 /* ============================================================
-   Nex Voice — ElevenLabs Editorial Light Design System
-   Reference: styles.refero.design (ElevenLabs)
+   Nex Voice — Unified Obsidian Pill Design System
+   Same #050505 obsidian surface, specular hairlines, Instrument Serif
+   editorial typography, and nnex.us orange (#F28B54) voice accent as
+   the approved Master Floating Pill.
    ============================================================ */
 
 :root {
-  --canvas: #f5f5f5;
-  --canvas-soft: #fafafa;
-  --surface-card: #ffffff;
-  --surface-strong: #f0efed;
-  --ink: #0c0a09;
-  --ink-action: #1c1917;
-  --body: #4e4e4e;
-  --muted: #777169;
-  --border: #e6e4e0;
-  --border-strong: #d4d0c8;
+  color-scheme: dark;
+  --canvas: #050505;
+  --canvas-soft: #090908;
+  --surface-card: #0e0e0d;
+  --surface-strong: #171715;
+  --surface-hover: #1e1e1b;
+  --ink: #f2f0ea;
+  --ink-action: #ffffff;
+  --ink-on-action: #050505;
+  --body: rgba(242, 240, 234, 0.72);
+  --muted: #8b8982;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --accent-voice: #f28b54;
-  --ok: #16a34a;
-  --danger: #dc2626;
+  --accent-voice-hi: #ffab78;
+  --ok: #22c55e;
+  --danger: #f87171;
   --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
@@ -39,7 +46,7 @@ body,
 }
 
 /* ============================================================
-   Onboarding Layout (Gallery-pure, airy atmospheric canvas)
+   Onboarding Layout (Obsidian gallery with whisper nnex.us glow)
    ============================================================ */
 
 .el-onboard-wrap {
@@ -54,16 +61,21 @@ body,
   background: var(--canvas);
 }
 
-/* Subtle ElevenLabs pastel atmospheric wash (never loud, strictly ambient) */
+/* Whisper-soft obsidian ambient warmth matching JarvisCore #F28B54 */
 .el-onboard-wrap::before {
   content: "";
   position: fixed;
-  top: -140px;
-  right: -120px;
-  width: 480px;
-  height: 480px;
+  top: -160px;
+  right: -140px;
+  width: 520px;
+  height: 520px;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(244, 197, 168, 0.34) 0%, rgba(167, 229, 211, 0.16) 45%, transparent 72%);
+  background: radial-gradient(
+    circle,
+    rgba(242, 139, 84, 0.11) 0%,
+    rgba(242, 139, 84, 0.03) 42%,
+    transparent 70%
+  );
   pointer-events: none;
   z-index: 0;
 }
@@ -71,12 +83,17 @@ body,
 .el-onboard-wrap::after {
   content: "";
   position: fixed;
-  bottom: -180px;
-  left: -140px;
-  width: 460px;
-  height: 460px;
+  bottom: -200px;
+  left: -160px;
+  width: 480px;
+  height: 480px;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(168, 200, 232, 0.24) 0%, rgba(200, 184, 224, 0.14) 48%, transparent 72%);
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.045) 0%,
+    rgba(255, 255, 255, 0.015) 45%,
+    transparent 72%
+  );
   pointer-events: none;
   z-index: 0;
 }
@@ -86,10 +103,13 @@ body,
   z-index: 1;
   width: 100%;
   max-width: 580px;
-  background: var(--surface-card);
+  background: rgba(14, 14, 13, 0.94);
   border: 1px solid var(--border);
   border-radius: 24px;
-  padding: 36px 40px 32px;
+  padding: 34px 38px 30px;
+  box-shadow:
+    0 32px 80px -20px rgba(0, 0, 0, 0.85),
+    var(--specular);
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -104,30 +124,11 @@ body,
 .el-mark {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 9px;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--ink);
-}
-
-.el-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 2.5px;
-  height: 14px;
-}
-
-.el-bars span {
-  width: 2.5px;
-  height: 13px;
-  border-radius: 999px;
-  background: var(--ink);
-}
-
-.el-bars span:last-child {
-  height: 9px;
-  background: var(--accent-voice);
 }
 
 .el-step-dots {
@@ -140,25 +141,25 @@ body,
   height: 5px;
   width: 18px;
   border-radius: 999px;
-  background: var(--border);
+  background: rgba(255, 255, 255, 0.14);
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
 }
 
 .el-step-dot.is-active {
   width: 32px;
-  background: var(--ink);
+  background: var(--accent-voice);
 }
 
 .el-step-dot.is-done {
-  background: #a8a29e;
+  background: rgba(242, 240, 234, 0.45);
 }
 
 .el-display {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 36px;
-  line-height: 1.08;
+  font-size: 38px;
+  line-height: 1.06;
   letter-spacing: -0.015em;
   color: var(--ink);
 }
@@ -171,18 +172,18 @@ body,
 }
 
 /* ============================================================
-   Hub Layout (Two-column ElevenLabs Studio architecture)
+   Hub Layout (Two-column Obsidian Studio matching the Pill)
    ============================================================ */
 
 .el-hub {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 224px 1fr;
+  grid-template-columns: 228px 1fr;
   background: var(--canvas);
 }
 
 .el-sidebar {
-  padding: 28px 18px 24px;
+  padding: 26px 18px 22px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -195,7 +196,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 24px;
+  margin-top: 22px;
 }
 
 .el-nav-btn {
@@ -205,27 +206,28 @@ body,
   gap: 10px;
   height: 36px;
   padding: 0 12px;
-  border: 0;
-  border-radius: 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
-  color: var(--body);
+  color: var(--muted);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .el-nav-btn:hover {
-  background: var(--surface-strong);
+  background: rgba(255, 255, 255, 0.05);
   color: var(--ink);
 }
 
 .el-nav-btn.is-active {
   background: var(--surface-card);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(12, 10, 9, 0.05), inset 0 0 0 1px var(--border);
+  border-color: var(--border-strong);
+  box-shadow: var(--specular);
 }
 
 .el-sidebar-foot {
@@ -248,7 +250,7 @@ body,
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: #a8a29e;
+  background: rgba(255, 255, 255, 0.22);
   flex: none;
 }
 
@@ -256,20 +258,24 @@ body,
   background: var(--ok);
 }
 
+.el-dot.is-voice {
+  background: var(--accent-voice);
+}
+
 .el-main {
   padding: 36px 44px 48px;
-  max-width: 680px;
+  max-width: 700px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 22px;
 }
 
 .el-page-title {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 34px;
-  line-height: 1.1;
+  font-size: 36px;
+  line-height: 1.08;
   letter-spacing: -0.015em;
   color: var(--ink);
 }
@@ -281,12 +287,13 @@ body,
   line-height: 1.5;
 }
 
-/* White Editorial Card */
+/* Obsidian Specular Card (same surface craft as .nex-hud-pill) */
 .el-card {
   background: var(--surface-card);
   border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 22px 24px;
+  border-radius: 20px;
+  padding: 20px 22px;
+  box-shadow: var(--specular);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -319,7 +326,7 @@ body,
   line-height: 1.45;
 }
 
-/* Signature ElevenLabs Pill Buttons */
+/* Pill Buttons (matches floating pill primary white CTA & obsidian secondary) */
 .el-btn {
   display: inline-flex;
   align-items: center;
@@ -329,38 +336,40 @@ body,
   padding: 0 18px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: var(--surface-card);
+  background: rgba(255, 255, 255, 0.05);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease, opacity 140ms ease;
 }
 
 .el-btn:hover {
-  background: var(--surface-strong);
-  border-color: #bcb6ac;
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.26);
 }
 
 .el-btn:active {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 
 .el-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.35;
   cursor: default;
 }
 
 .el-btn.is-primary {
   background: var(--ink-action);
   border-color: var(--ink-action);
-  color: #ffffff;
+  color: var(--ink-on-action);
+  font-weight: 600;
 }
 
 .el-btn.is-primary:hover {
-  background: #292524;
-  border-color: #292524;
+  background: #e9e7e2;
+  border-color: #e9e7e2;
 }
 
 .el-btn.is-sm {
@@ -379,19 +388,20 @@ body,
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+  transition: color 140ms ease;
 }
 
 .el-link-btn:hover {
   color: var(--ink);
 }
 
-/* Microphone Selector + 20-bar Audio Level Meter */
+/* Microphone Selector + 20-bar Audio Level Meter (#F28B54 voice accent) */
 .el-meter {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--canvas-soft);
   border: 1px solid var(--border);
 }
@@ -415,8 +425,8 @@ body,
   flex: 1;
   height: 100%;
   border-radius: 999px;
-  background: var(--border);
-  transition: background 75ms ease, transform 75ms ease;
+  background: rgba(255, 255, 255, 0.1);
+  transition: background 70ms ease, transform 70ms ease;
 }
 
 .el-meter-bar.is-lit {
@@ -436,9 +446,9 @@ body,
   justify-content: space-between;
   gap: 12px;
   padding: 11px 14px;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--surface-card);
+  background: rgba(255, 255, 255, 0.025);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
@@ -448,13 +458,13 @@ body,
 }
 
 .el-mic-row:hover {
-  background: var(--canvas-soft);
+  background: rgba(255, 255, 255, 0.06);
   border-color: var(--border-strong);
 }
 
 .el-mic-row.is-selected {
-  border-color: var(--ink);
-  background: var(--canvas-soft);
+  border-color: rgba(242, 139, 84, 0.55);
+  background: rgba(242, 139, 84, 0.08);
 }
 
 .el-mic-name {
@@ -470,8 +480,8 @@ body,
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 999px;
-  background: var(--ink);
-  color: #ffffff;
+  background: var(--accent-voice);
+  color: #050505;
 }
 
 /* Segmented Pills */
@@ -481,13 +491,14 @@ body,
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
-  background: var(--surface-strong);
+  background: var(--canvas-soft);
+  border: 1px solid var(--border);
 }
 
 .el-seg-btn {
   border: 0;
   background: transparent;
-  color: var(--body);
+  color: var(--muted);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -503,9 +514,9 @@ body,
 }
 
 .el-seg-btn.is-selected {
-  background: var(--surface-card);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(12, 10, 9, 0.08);
+  background: var(--ink-action);
+  color: var(--ink-on-action);
+  font-weight: 600;
 }
 
 /* Inputs & Toggle Switch */
@@ -519,7 +530,7 @@ body,
   flex: 1;
   height: 36px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--border-strong);
   background: var(--canvas-soft);
   color: var(--ink);
@@ -529,9 +540,13 @@ body,
   transition: border-color 140ms ease, background 140ms ease;
 }
 
+.el-input::placeholder {
+  color: rgba(139, 137, 130, 0.7);
+}
+
 .el-input:focus {
-  border-color: var(--ink);
-  background: var(--surface-card);
+  border-color: rgba(242, 139, 84, 0.65);
+  background: #0c0c0b;
 }
 
 .el-select {
@@ -539,26 +554,32 @@ body,
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: var(--surface-card);
+  background: var(--canvas-soft);
   color: var(--ink);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  outline: none;
 }
 
-/* Crisp iOS / ElevenLabs pill toggle */
+.el-select option {
+  background: #0e0e0d;
+  color: #f2f0ea;
+}
+
+/* Crisp Obsidian Pill Switch (activates with nnex.us orange) */
 .el-switch {
   position: relative;
   width: 38px;
   height: 22px;
   border-radius: 999px;
-  border: 0;
-  background: #d6d3d1;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-strong);
   cursor: pointer;
   padding: 0;
   flex: none;
-  transition: background 160ms ease;
+  transition: background 160ms ease, border-color 160ms ease;
 }
 
 .el-switch::after {
@@ -566,19 +587,20 @@ body,
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--ink);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease;
 }
 
 .el-switch.is-on {
-  background: var(--ink);
+  background: var(--accent-voice);
+  border-color: var(--accent-voice);
 }
 
 .el-switch.is-on::after {
+  background: #050505;
   transform: translateX(16px);
 }
 
@@ -587,7 +609,7 @@ body,
   width: 100%;
   min-height: 124px;
   padding: 16px 18px;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--border-strong);
   background: var(--canvas-soft);
   color: var(--ink);
@@ -599,9 +621,13 @@ body,
   transition: border-color 140ms ease, background 140ms ease;
 }
 
+.el-sandbox::placeholder {
+  color: rgba(139, 137, 130, 0.65);
+}
+
 .el-sandbox:focus {
-  border-color: var(--ink);
-  background: var(--surface-card);
+  border-color: rgba(242, 139, 84, 0.65);
+  background: #0b0b0a;
 }
 
 .el-footer {
@@ -644,8 +670,81 @@ body,
   height: 30px;
   padding: 0 12px;
   border-radius: 999px;
+  border: 1px solid var(--border);
   background: var(--surface-strong);
   font-size: 12px;
   font-weight: 500;
   color: var(--ink);
 }
+
+/* Superwhisper-inspired desktop surfaces; the floating pill has its own visual system. */
+:root {
+  --canvas: #000;
+  --canvas-soft: #09090a;
+  --surface-card: #0f0f10;
+  --surface-strong: #1c1d1f;
+  --ink: #f7f7f8;
+  --body: #c4c6cb;
+  --muted: #a1a4aa;
+  --border: rgba(255,255,255,.09);
+  --border-strong: rgba(255,255,255,.17);
+  --accent-voice: #0088ff;
+  --font-display: var(--font-sans);
+}
+html, body, #root { letter-spacing: 0; }
+::selection { background: rgba(0,136,255,.38); color: white; }
+:focus-visible { outline: 2px solid #74baff !important; outline-offset: 3px; }
+.el-onboard-wrap { padding: 22px; overflow-y: auto; justify-content: safe center; }
+.el-onboard-wrap::before, .el-onboard-wrap::after { display:none; }
+.el-onboard-card { max-width: 640px; padding: 0 32px 26px; gap: 19px; overflow: hidden; background: #0b0b0d; border-radius: 24px; box-shadow: none; }
+.el-onboard-aurora { height: 118px; margin: 0 -32px -1px; flex: none; position: relative; display:grid; place-items:center; overflow:hidden; background: linear-gradient(165deg, #020309 4%, #112d72 48%, #4b52aa 72%, #a887dc 96%, #e6c4e7 115%); }
+.el-onboard-aurora::after { content:""; position:absolute; inset:0; background: linear-gradient(0deg, rgba(11,11,13,.75), transparent 55%); pointer-events:none; }
+.el-aurora-core { position:relative; z-index:1; animation: core-arrive 700ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes core-arrive { from { opacity:.4; transform:translateY(8px) scale(.94); } to { opacity:1; transform:translateY(0) scale(1); } }
+.el-onboard-top { padding-top: 0; }
+.el-mark { font-size:14px; letter-spacing:-.025em; }
+.el-step-dot { width: 16px; height:4px; transition:background 180ms ease; }
+.el-step-dot.is-active { width:16px; background:#fff; }
+.el-display { font-size:30px; font-weight:600; line-height:1.14; letter-spacing:-.035em; text-wrap:balance; }
+.el-lead { font-size:13px; max-width:53ch; line-height:1.5; }
+.el-onboard-card .el-card { background:#131315; border-color:rgba(255,255,255,.07); padding:16px 18px; border-radius:16px; gap:12px; }
+.el-onboard-card .el-footer { margin-top: auto; }
+.el-hub { grid-template-columns: 210px minmax(0,1fr); }
+.el-sidebar { padding:27px 14px 20px; background:#0a0a0b; }
+.el-sidebar .el-mark { padding:0 8px; }
+.el-nav { margin-top:32px; gap:5px; }
+.el-nav-btn { height:40px; border-radius:10px; padding:0 11px; font-size:13px; }
+.el-nav-btn.is-active { background:#202023; border-color:transparent; box-shadow:none; }
+.el-nav-icon { width:18px; height:18px; flex:none; opacity:.72; }
+.el-nav-btn.is-active .el-nav-icon { opacity:1; color:#8bc8ff; }
+.el-main { width:100%; max-width:760px; padding:42px 42px 48px; gap:24px; }
+.el-page-title { font-size:30px; font-weight:600; line-height:1.15; letter-spacing:-.035em; }
+.el-page-sub { margin-top:8px; font-size:13px; max-width:55ch; color:var(--body); }
+.el-card { border-radius:18px; padding:20px; box-shadow:none; gap:16px; }
+.el-row { gap:18px; }
+.el-row-title { font-weight:550; }
+.el-row-hint, .el-note { color:var(--muted); }
+.el-btn { border-radius:9px; height:38px; padding:0 16px; }
+.el-btn.is-primary { background:#f7f7f8; border-color:#f7f7f8; }
+.el-mic-row { border-radius:10px; }
+.el-mic-row.is-selected { border-color:rgba(0,136,255,.7); background:rgba(0,136,255,.09); }
+.el-mic-badge { background:transparent; color:#9bcfff; }
+.el-select, .el-input { border-radius:9px; }
+.el-input:focus, .el-sandbox:focus { border-color:#60a5fa; }
+.el-switch.is-on { background:#0088ff; border-color:#0088ff; }
+.el-switch.is-on::after { background:#fff; }
+.el-meter-bar.is-lit { background:#70bbff; }
+.el-link-btn:hover { color:#fff; }
+@media (max-width: 740px) { .el-hub { grid-template-columns:180px minmax(0,1fr); } .el-main { padding:32px 24px; } .el-row { flex-wrap:wrap; } }
+@media (max-height: 620px) { .el-onboard-wrap { justify-content:flex-start; } .el-onboard-aurora { height:76px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
+
+.el-dict-form { align-items: flex-start; }
+.el-dict-fields { display: flex; gap: 14px; width: 100%; flex-wrap: wrap; }
+.el-dict-fields label { display: grid; gap: 7px; flex: 1 1 180px; font-size: 12px; color: var(--body); }
+.el-dict-fields .el-input { width: 100%; }
+.el-dict-rule { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.el-dict-rule span:nth-child(2) { color: var(--muted); }
+
+.el-writing-form { align-items: flex-start; }
+.el-writing-input { width: 100%; min-height: 180px; resize: vertical; }

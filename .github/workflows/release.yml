@@ -53,6 +53,10 @@ jobs:
       - name: Typecheck & build frontend
         run: npm run typecheck && npm run build
 
+      - name: Rust unit tests (wake word & DTW)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build Tauri bundle (CI check on main)
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: npx tauri build ${{ matrix.args }}

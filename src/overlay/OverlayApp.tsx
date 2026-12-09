@@ -1,7 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { playChime } from "../lib/chimes";
 import { JarvisCore, type VoicePhase } from "../lib/jarvis-core";
-import { nexApi, type NexSettings } from "../lib/tauri-api";
+import { nexApi, type NexSettings, type TrainingEvent } from "../lib/tauri-api";
+
+const TRAINING_VARIATIONS = [
+  { phrase: "“Oi Nex”", style: "fale no seu tom normal" },
+  { phrase: "“Oi Nex”", style: "um pouco mais rápido" },
+  { phrase: "“Oi Nex”", style: "num tom mais baixo e calmo" },
+  { phrase: "“Oi Nex”", style: "firme e bem claro" },
+  { phrase: "“Oi Nex”", style: "como você fala no dia a dia" },
+] as const;
 
 function formatLatency(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1).replace(".", ",")}s`;
@@ -31,10 +39,12 @@ export function OverlayApp() {
   const [countdown, setCountdown] = useState(0);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  const [training, setTraining] = useState<TrainingEvent | null>(null);
 
   const soundsRef = useRef(true);
   soundsRef.current = settings?.sounds ?? true;
   const prevPhaseRef = useRef<VoicePhase>("standby");
+  const prevTrainStepRef = useRef(-1);
 
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
@@ -52,6 +62,17 @@ export function OverlayApp() {
         }
       }),
       nexApi.onCountdown(setCountdown),
+      nexApi.onTraining((ev) => {
+        if (soundsRef.current) {
+          if (ev.completed) {
+            playChime("send");
+          } else if (ev.active && ev.step > prevTrainStepRef.current && prevTrainStepRef.current >= 0) {
+            playChime("wake");
+          }
+        }
+        prevTrainStepRef.current = ev.active ? ev.step : -1;
+        setTraining(ev.active ? ev : null);
+      }),
       nexApi.onVoiceState((ev) => {
         const prev = prevPhaseRef.current;
         prevPhaseRef.current = ev.phase;
@@ -74,6 +95,28 @@ export function OverlayApp() {
     };
   }, []);
 
+  useEffect(() => {
+    let disposed = false;
+    let inFlight = false;
+    let interactive = false;
+    const timer = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const element = document.querySelector(".nex-train-card, .nex-hud-pill");
+        const r = element?.getBoundingClientRect();
+        const inside = r ? await nexApi.overlayContainsCursor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }) : false;
+        if (!disposed && inside !== interactive) {
+          await nexApi.setOverlayInteractive(inside);
+          interactive = inside;
+        }
+      } catch (error) {
+        console.error("Overlay hit testing failed", error);
+      } finally { inFlight = false; }
+    }, 80);
+    return () => { disposed = true; window.clearInterval(timer); void nexApi.setOverlayInteractive(false); };
+  }, []);
+
   // Dynamic Island smooth width morphing
   const innerRef = useRef<HTMLDivElement | null>(null);
   const [pillWidth, setPillWidth] = useState<number | undefined>(undefined);
@@ -91,26 +134,77 @@ export function OverlayApp() {
     return () => ro.disconnect();
   }, [phase, preview, status, settings?.showStandbyPill]);
 
+  if (training?.active) {
+    const idx = Math.min(training.step, TRAINING_VARIATIONS.length - 1);
+    const prompt = TRAINING_VARIATIONS[idx];
+    return (
+      <div className="nex-stage">
+        <div
+          className="nex-train-card"
+        >
+          <div className="nex-train-head">
+            <span>Treino de voz · {Math.min(training.step + 1, training.total)}/{training.total}</span>
+            <button
+              type="button"
+              className="nex-hud-close"
+              onClick={() => void nexApi.cancelWakeTraining()}
+              aria-label="Cancelar treino"
+            >
+              <CloseIcon />
+            </button>
+          </div>
+
+          <JarvisCore phase="listening" binsRef={binsRef} levelRef={levelRef} size={76} />
+
+          <div>
+            <p className="nex-train-phrase">Diga {prompt.phrase}</p>
+            <p className="nex-train-sub">
+              {prompt.style}
+              {training.hint ? ` · ${training.hint}` : ""}
+            </p>
+          </div>
+
+          <div className="nex-train-dots" aria-hidden="true">
+            {Array.from({ length: training.total }, (_, i) => (
+              <span
+                key={i}
+                className={
+                  "nex-train-dot" +
+                  (i < training.step ? " is-done" : i === training.step ? " is-current" : "")
+                }
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const showActive = phase !== "standby" && phase !== "off";
   const showStandby = phase === "standby" && (settings?.showStandbyPill ?? true);
   if (!showActive && !showStandby) return null;
 
   const isStandby = phase === "standby";
   const hasActions = phase === "listening" || phase === "error";
+  const wakeReady = Boolean(settings?.wakeWordEnabled && (settings?.wakeProfileSamples ?? 0) > 0);
 
   return (
     <div className="nex-stage">
       <div
         className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}`}
         style={pillWidth ? { width: pillWidth } : undefined}
-        onMouseEnter={() => void nexApi.setOverlayInteractive(true)}
-        onMouseLeave={() => void nexApi.setOverlayInteractive(false)}
         onClick={isStandby ? () => void nexApi.toggleListening() : undefined}
         onContextMenu={(e) => {
           e.preventDefault();
           void nexApi.openSettings();
         }}
-        title={isStandby ? "Clique ou aperte Alt+Espaço · Botão direito para Ajustes" : undefined}
+        title={
+          isStandby
+            ? wakeReady
+              ? 'Diga "Oi Nex", clique ou aperte Alt+Espaço · Botão direito para Ajustes'
+              : "Clique ou aperte Alt+Espaço · Botão direito para Ajustes"
+            : undefined
+        }
       >
         <div className="nex-hud-inner" ref={innerRef}>
           {phase === "sent" ? (
@@ -125,7 +219,7 @@ export function OverlayApp() {
             ) : (
               <div className="nex-hud-body">
                 <p className={"nex-hud-caption" + (!preview && phase !== "error" ? " is-placeholder" : "")}>
-                  {phase === "error"
+                  {phase === "error" || (phase === "sent" && status.startsWith("Enviado sem revisão"))
                     ? status
                     : preview ||
                       (phase === "listening"
@@ -133,7 +227,7 @@ export function OverlayApp() {
                         : phase === "transcribing"
                           ? "Transcrevendo…"
                           : phase === "sent"
-                            ? `Enviado${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`
+                            ? `${status}${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`
                             : status)}
                 </p>
               </div>

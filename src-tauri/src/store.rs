@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::wakeword::{WakeProfile, WakeSensitivity};
+
 const KEYRING_SERVICE: &str = "us.nnex.voice";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,17 +33,41 @@ pub enum PasteMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DictionaryEntry {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NexSettings {
     pub engine: EngineOption,
     pub language: String,
-    pub mic_name: String, // "" = system default
+    pub mic_name: String,
     pub paste_mode: PasteMode,
     pub silence_delay_ms: u64,
     pub sounds: bool,
     pub show_standby_pill: bool,
     pub hotkey: String,
     pub onboarding_done: bool,
+    #[serde(default = "default_true")]
+    pub wake_word_enabled: bool,
+    #[serde(default)]
+    pub wake_sensitivity: WakeSensitivity,
+    #[serde(default = "default_true")]
+    pub voice_match_enabled: bool,
+    #[serde(default)]
+    pub wake_profile_samples: usize,
+    #[serde(default)]
+    pub dictionary: Vec<DictionaryEntry>,
+    #[serde(default)]
+    pub smart_format_enabled: bool,
+    #[serde(default)]
+    pub writing_style: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for NexSettings {
@@ -56,6 +82,13 @@ impl Default for NexSettings {
             show_standby_pill: true,
             hotkey: "Alt+Space".to_string(),
             onboarding_done: false,
+            wake_word_enabled: true,
+            wake_sensitivity: WakeSensitivity::Medium,
+            voice_match_enabled: true,
+            wake_profile_samples: 0,
+            dictionary: Vec::new(),
+            smart_format_enabled: false,
+            writing_style: String::new(),
         }
     }
 }
@@ -72,10 +105,25 @@ pub struct SettingsPatch {
     pub show_standby_pill: Option<bool>,
     pub hotkey: Option<String>,
     pub onboarding_done: Option<bool>,
+    pub wake_word_enabled: Option<bool>,
+    pub wake_sensitivity: Option<WakeSensitivity>,
+    pub voice_match_enabled: Option<bool>,
+    pub dictionary: Option<Vec<DictionaryEntry>>,
+    pub smart_format_enabled: Option<bool>,
+    pub writing_style: Option<String>,
 }
 
 impl NexSettings {
     pub fn apply_patch(&mut self, patch: SettingsPatch) {
+        if let Some(v) = patch.smart_format_enabled { self.smart_format_enabled = v; }
+        if let Some(v) = patch.writing_style { self.writing_style = v.chars().take(6000).collect(); }
+        if let Some(entries) = patch.dictionary {
+            self.dictionary = entries.into_iter().filter_map(|entry| {
+                let from = entry.from.trim().to_string();
+                let to = entry.to.trim().to_string();
+                if from.is_empty() || to.is_empty() { None } else { Some(DictionaryEntry { from, to }) }
+            }).collect();
+        }
         if let Some(v) = patch.engine {
             self.engine = v;
         }
@@ -103,26 +151,56 @@ impl NexSettings {
         if let Some(v) = patch.onboarding_done {
             self.onboarding_done = v;
         }
+        if let Some(v) = patch.wake_word_enabled {
+            self.wake_word_enabled = v;
+        }
+        if let Some(v) = patch.wake_sensitivity {
+            self.wake_sensitivity = v;
+        }
+        if let Some(v) = patch.voice_match_enabled {
+            self.voice_match_enabled = v;
+        }
     }
 }
 
-fn config_path() -> PathBuf {
+fn config_dir() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("nex-voice");
     let _ = fs::create_dir_all(&dir);
-    dir.join("settings.json")
+    dir
 }
 
 pub fn load_settings() -> NexSettings {
-    match fs::read_to_string(config_path()) {
+    let mut settings = match fs::read_to_string(config_dir().join("settings.json")) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
         Err(_) => NexSettings::default(),
-    }
+    };
+    settings.wake_profile_samples = load_wake_profile().map(|p| p.sample_count).unwrap_or(0);
+    settings
 }
 
 pub fn save_settings(settings: &NexSettings) -> Result<(), String> {
     let raw = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(config_path(), raw).map_err(|e| format!("Falha ao salvar ajustes: {e}"))
+    fs::write(config_dir().join("settings.json"), raw).map_err(|e| format!("Falha ao salvar ajustes: {e}"))
+}
+
+pub fn load_wake_profile() -> Option<WakeProfile> {
+    let raw = fs::read_to_string(config_dir().join("wake-profile.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn save_wake_profile(profile: Option<&WakeProfile>) -> Result<(), String> {
+    let path = config_dir().join("wake-profile.json");
+    match profile {
+        Some(p) => {
+            let raw = serde_json::to_string(p).map_err(|e| e.to_string())?;
+            fs::write(path, raw).map_err(|e| format!("Falha ao salvar perfil vocal: {e}"))
+        }
+        None => {
+            let _ = fs::remove_file(path);
+            Ok(())
+        }
+    }
 }
 
 pub fn get_secret(key: &str) -> Option<String> {

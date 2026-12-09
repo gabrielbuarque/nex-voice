@@ -1,12 +1,13 @@
 {
   "name": "nex-voice",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Ultra-fast native Rust + Tauri v2 hands-free voice dictation for Windows & macOS.",
   "license": "MIT",
   "author": "Gabriel Buarque",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:app": "node scripts/tauri-dev.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"

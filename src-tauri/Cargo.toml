@@ -1,6 +1,6 @@
 [package]
 name = "nex-voice"
-version = "0.1.0"
+version = "0.0.1"
 description = "Ultra-fast native Rust + Tauri v2 hands-free voice dictation for Windows & macOS."
 authors = ["Gabriel Buarque"]
 license = "MIT"
@@ -8,7 +8,7 @@ edition = "2021"
 
 [lib]
 name = "nex_voice_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -18,6 +18,7 @@ tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+regex = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
@@ -35,3 +36,9 @@ open = "5"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 0

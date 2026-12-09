@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 export type EngineOption = "auto" | "chatgpt-realtime" | "groq" | "openai";
 export type ResolvedEngine = "chatgpt-realtime" | "groq" | "openai" | "none";
 export type PasteMode = "paste" | "paste-enter";
+export type WakeSensitivity = "low" | "medium" | "high";
 
 export interface NexSettings {
   engine: EngineOption;
@@ -16,6 +17,21 @@ export interface NexSettings {
   showStandbyPill: boolean;
   hotkey: string;
   onboardingDone: boolean;
+  wakeWordEnabled: boolean;
+  wakeSensitivity: WakeSensitivity;
+  voiceMatchEnabled: boolean;
+  wakeProfileSamples: number;
+  dictionary: Array<{ from: string; to: string }>;
+  smartFormatEnabled: boolean;
+  writingStyle: string;
+}
+
+export interface TrainingEvent {
+  active: boolean;
+  step: number;
+  total: number;
+  hint: string;
+  completed: boolean;
 }
 
 export interface ChatGptAuthStatus {
@@ -68,10 +84,16 @@ export const nexApi = {
   loginChatGpt: () => invoke<ChatGptAuthStatus>("login_chatgpt"),
   logoutChatGpt: () => invoke<ChatGptAuthStatus>("logout_chatgpt"),
   toggleListening: () => invoke<void>("toggle_listening"),
+  startWakeTraining: () => invoke<void>("start_wake_training"),
+  cancelWakeTraining: () => invoke<void>("cancel_wake_training"),
+  clearWakeProfile: () => invoke<NexSettings>("clear_wake_profile"),
   cancelListening: () => invoke<void>("cancel_listening"),
   retryLast: () => invoke<void>("retry_last"),
   openSettings: () => invoke<void>("open_settings"),
   hideSettings: () => invoke<void>("hide_settings"),
+
+  overlayContainsCursor: (rect: { left: number; top: number; right: number; bottom: number }) =>
+    invoke<boolean>("overlay_contains_cursor", rect),
 
   setOverlayInteractive: (interactive: boolean) =>
     getCurrentWindow().setIgnoreCursorEvents(!interactive).catch(() => {}),
@@ -80,6 +102,8 @@ export const nexApi = {
     listen<AudioLevelPayload>("voice:level", (e) => cb(e.payload)),
   onVoiceState: (cb: (ev: VoiceUiEvent) => void): Promise<UnlistenFn> =>
     listen<VoiceUiEvent>("voice:state", (e) => cb(e.payload)),
+  onTraining: (cb: (ev: TrainingEvent) => void): Promise<UnlistenFn> =>
+    listen<TrainingEvent>("voice:training", (e) => cb(e.payload)),
   onCountdown: (cb: (v: number) => void): Promise<UnlistenFn> =>
     listen<number>("voice:countdown", (e) => cb(e.payload)),
   onDelivered: (cb: (p: DeliveredPayload) => void): Promise<UnlistenFn> =>
