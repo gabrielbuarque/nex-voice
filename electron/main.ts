@@ -10,7 +10,9 @@ import {
   Tray,
   type MenuItemConstructorOptions,
 } from "electron";
-import { join } from "node:path";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { extname, join, normalize } from "node:path";
 import {
   disconnectChatGptOAuth,
   getChatGptAuthStatus,
@@ -35,14 +37,64 @@ import {
 } from "./store";
 import { transcribeWithRest } from "./transcribe";
 
-const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || (app.isPackaged ? "" : "");
+const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
 const isDev = !app.isPackaged && process.argv.includes("--dev");
 
 let overlayWin: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let staticServer: Server | null = null;
+let appBaseUrl = "";
 let knownMics: MicDevice[] = [];
 let currentHotkey = "";
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
+};
+
+/**
+ * Serves built renderer assets from 127.0.0.1 so Chromium runs in a real
+ * Secure Context (required for Web Workers, Vosk WASM, ONNX VAD & getUserMedia).
+ */
+function startLocalAssetServer(): Promise<string> {
+  if (isDev || DEV_SERVER_URL) {
+    return Promise.resolve((DEV_SERVER_URL || "http://127.0.0.1:5179").replace(/\/$/, ""));
+  }
+  const distDir = join(__dirname, "../dist");
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      const urlPath = (req.url || "/").split("?")[0];
+      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const filePath = normalize(join(distDir, rel));
+      if (!filePath.startsWith(distDir) || !existsSync(filePath) || statSync(filePath).isDirectory()) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      const mime = MIME_TYPES[extname(filePath).toLowerCase()] || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
+      createReadStream(filePath).pipe(res);
+    });
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        reject(new Error("Could not bind local asset server"));
+        return;
+      }
+      staticServer = server;
+      resolve(`http://127.0.0.1:${addr.port}`);
+    });
+  });
+}
 
 const realtimeRelay = new RealtimeRelay((ev) => {
   overlayWin?.webContents.send("realtime:event", ev);
@@ -89,9 +141,8 @@ function broadcastSettings(next: NexSettings): void {
 }
 
 function createTrayIcon(): Electron.NativeImage {
-  // Minimalist 16x16 dark ring with nnex.us orange (#F28B54) core dot (raw BMP/PNG via SVG data URL)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <circle cx="16" cy="16" r="13" fill="#0E0E0D" stroke="#F2F0EA" stroke-width="2" stroke-opacity="0.85"/>
+    <circle cx="16" cy="16" r="13" fill="#0C0A09" stroke="#F5F5F5" stroke-width="2" stroke-opacity="0.9"/>
     <circle cx="16" cy="16" r="5" fill="#F28B54"/>
   </svg>`;
   const img = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
@@ -160,11 +211,11 @@ function rebuildTrayMenu(): void {
     },
     { type: "separator" },
     {
-      label: "Ajustes e Onboarding…",
+      label: "Abrir Nex Voice…",
       click: () => openSettingsWindow(),
     },
     {
-      label: "Sair do Nex Voice",
+      label: "Sair",
       click: () => app.quit(),
     },
   ]);
@@ -231,11 +282,11 @@ function createOverlayWindow(): void {
   }
   overlayWin.setIgnoreMouseEvents(true, { forward: true });
 
-  if (isDev || DEV_SERVER_URL) {
-    void overlayWin.loadURL(DEV_SERVER_URL || "http://127.0.0.1:5179/index.html");
-  } else {
-    void overlayWin.loadFile(join(__dirname, "../dist/index.html"));
-  }
+  overlayWin.webContents.on("console-message", (_e, level, message) => {
+    if (level >= 2) console.error(`[overlay] ${message}`);
+  });
+
+  void overlayWin.loadURL(`${appBaseUrl}/index.html`);
 
   overlayWin.on("closed", () => {
     overlayWin = null;
@@ -254,11 +305,11 @@ function openSettingsWindow(): void {
   }
 
   settingsWin = new BrowserWindow({
-    width: 760,
-    height: 600,
-    minWidth: 640,
-    minHeight: 520,
-    backgroundColor: "#0E0E0D",
+    width: 880,
+    height: 640,
+    minWidth: 720,
+    minHeight: 540,
+    backgroundColor: "#F5F5F5",
     title: "Nex Voice",
     autoHideMenuBar: true,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -269,13 +320,11 @@ function openSettingsWindow(): void {
     },
   });
 
-  if (isDev || DEV_SERVER_URL) {
-    void settingsWin.loadURL(
-      `${(DEV_SERVER_URL || "http://127.0.0.1:5179").replace(/\/$/, "")}/settings.html`,
-    );
-  } else {
-    void settingsWin.loadFile(join(__dirname, "../dist/settings.html"));
-  }
+  settingsWin.webContents.on("console-message", (_e, level, message) => {
+    if (level >= 2) console.error(`[settings] ${message}`);
+  });
+
+  void settingsWin.loadURL(`${appBaseUrl}/settings.html`);
 
   settingsWin.on("closed", () => {
     settingsWin = null;
@@ -370,12 +419,12 @@ if (!gotLock) {
 } else {
   app.on("second-instance", () => openSettingsWindow());
 
-  app.whenReady().then(() => {
-    // Allow microphone access automatically inside our own windows
+  app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(permission === "media");
     });
 
+    appBaseUrl = await startLocalAssetServer();
     warmPasteHelper();
     wireIpc();
     createOverlayWindow();
@@ -388,19 +437,19 @@ if (!gotLock) {
     const s = getSettings();
     registerConfiguredHotkey(s.hotkey);
 
-    // Open onboarding automatically on first launch
     if (!s.onboardingDone) {
       openSettingsWindow();
     }
   });
 
   app.on("window-all-closed", () => {
-    // Keep app alive in tray on both Windows & macOS
+    // Keep app alive in tray
   });
 
   app.on("will-quit", () => {
     globalShortcut.unregisterAll();
     realtimeRelay.close();
     disposePasteHelper();
+    staticServer?.close();
   });
 }

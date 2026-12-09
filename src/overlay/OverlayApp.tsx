@@ -587,6 +587,8 @@ export function OverlayApp() {
       wakeModel?.terminate();
     };
 
+    let vadActive = false;
+
     async function start() {
       try {
         setPhase("loading");
@@ -600,21 +602,23 @@ export function OverlayApp() {
           ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
         };
 
-        const [loadedModel, mediaStream] = await Promise.all([
-          wakeWordEnabled ? Vosk.createModel(WAKE_MODEL) : Promise.resolve(undefined),
-          navigator.mediaDevices.getUserMedia({ audio: audioConstraints }),
-        ]);
+        // 1. Open mic immediately (never block standby on CDN downloads!)
+        let mediaStream: MediaStream;
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        } catch {
+          // Fallback to default mic if saved deviceId was unplugged
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+          });
+        }
 
         if (cancelled) {
-          loadedModel?.terminate();
           mediaStream.getTracks().forEach((t) => t.stop());
           return;
         }
-
-        wakeModel = loadedModel;
         stream = mediaStream;
 
-        // Re-sync mic labels now that permission is granted
         try {
           const devices = await navigator.mediaDevices.enumerateDevices();
           window.nexApi.reportMicrophones(
@@ -625,40 +629,6 @@ export function OverlayApp() {
         } catch {
           // ignore
         }
-
-        vad = await MicVAD.new({
-          model: "v5",
-          baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",
-          onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/",
-          processorType: "ScriptProcessor",
-          startOnLoad: false,
-          getStream: async () => stream!,
-          pauseStream: async () => {},
-          resumeStream: async () => stream!,
-          onFrameProcessed: (prob) => {
-            if (prob.isSpeech >= 0.45) {
-              if (isTraining) {
-                trainHeard = true;
-                trainLastSpeech = Date.now();
-              } else if (listening) {
-                if (!heard) {
-                  heard = true;
-                  firstSpeechSample = totalSamples;
-                }
-                if (chunkStartSpeechSample <= committedSampleCursor) {
-                  chunkStartSpeechSample = totalSamples;
-                }
-                lastSpeechTime = Date.now();
-                lastSpeechSample = totalSamples;
-              }
-            }
-          },
-        });
-        if (cancelled) {
-          await vad.destroy();
-          return;
-        }
-        await vad.start();
 
         audio = new AudioContext();
         const source = audio.createMediaStreamSource(stream);
@@ -675,13 +645,33 @@ export function OverlayApp() {
         processor.connect(silentGain);
         silentGain.connect(audio.destination);
 
-        if (wakeModel) resetWakeRecognizer();
-
         const maxRingSamples = Math.round(audio.sampleRate * 1.6);
 
         processor.onaudioprocess = (e) => {
           if (cancelled) return;
           const ch = e.inputBuffer.getChannelData(0);
+
+          // RMS fallback speech detection while/if Silero VAD is still warming up
+          if (!vadActive && (listening || isTraining)) {
+            let sumSq = 0;
+            for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+            if (Math.sqrt(sumSq / ch.length) > 0.018) {
+              if (isTraining) {
+                trainHeard = true;
+                trainLastSpeech = Date.now();
+              } else if (listening) {
+                if (!heard) {
+                  heard = true;
+                  firstSpeechSample = totalSamples;
+                }
+                if (chunkStartSpeechSample <= committedSampleCursor) {
+                  chunkStartSpeechSample = totalSamples;
+                }
+                lastSpeechTime = Date.now();
+                lastSpeechSample = totalSamples;
+              }
+            }
+          }
 
           if (isTraining) {
             const copy = new Float32Array(ch.length);
@@ -778,9 +768,67 @@ export function OverlayApp() {
           raf = requestAnimationFrame(tick);
         };
 
+        // 2. Enter standby IMMEDIATELY so Alt+Space & click work in <200ms!
         tick();
         setPhase("standby");
         setStatus('Escutando "Oi Nex"');
+
+        // 3. Warm up Silero VAD & Vosk wake-word asynchronously in background
+        void MicVAD.new({
+          model: "v5",
+          baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/",
+          onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/",
+          processorType: "ScriptProcessor",
+          startOnLoad: false,
+          getStream: async () => stream!,
+          pauseStream: async () => {},
+          resumeStream: async () => stream!,
+          onFrameProcessed: (prob) => {
+            if (prob.isSpeech >= 0.45) {
+              if (isTraining) {
+                trainHeard = true;
+                trainLastSpeech = Date.now();
+              } else if (listening) {
+                if (!heard) {
+                  heard = true;
+                  firstSpeechSample = totalSamples;
+                }
+                if (chunkStartSpeechSample <= committedSampleCursor) {
+                  chunkStartSpeechSample = totalSamples;
+                }
+                lastSpeechTime = Date.now();
+                lastSpeechSample = totalSamples;
+              }
+            }
+          },
+        })
+          .then(async (loadedVad) => {
+            if (cancelled) {
+              await loadedVad.destroy();
+              return;
+            }
+            vad = loadedVad;
+            await loadedVad.start();
+            vadActive = true;
+          })
+          .catch(() => {
+            // Keeps RMS speech detection running cleanly
+          });
+
+        if (wakeWordEnabled) {
+          void Vosk.createModel(WAKE_MODEL)
+            .then((loadedModel) => {
+              if (cancelled) {
+                loadedModel.terminate();
+                return;
+              }
+              wakeModel = loadedModel;
+              resetWakeRecognizer();
+            })
+            .catch(() => {
+              // Hotkey & pill click still work cleanly
+            });
+        }
       } catch (err) {
         if (!cancelled) {
           setPhase("error");
