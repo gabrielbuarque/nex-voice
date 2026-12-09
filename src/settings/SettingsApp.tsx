@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { EngineStatus, MicDevice } from "../../electron/preload";
-import type { EngineOption, NexSettings } from "../../electron/store";
+import {
+  nexApi,
+  type EngineOption,
+  type EngineStatus,
+  type MicInfo,
+  type NexSettings,
+} from "../lib/tauri-api";
 
 const DELAY_PRESETS = [
   { value: 600, label: "0,6s" },
@@ -21,7 +26,15 @@ const METER_BARS = 20;
 
 type TabId = "mic" | "voice" | "engines";
 
-function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+function Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
   return (
     <button
       type="button"
@@ -46,74 +59,11 @@ function BrandMark() {
   );
 }
 
-function useLiveMicMeter(deviceId: string) {
-  const [level, setLevel] = useState(0);
-  const [mics, setMics] = useState<MicDevice[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let stream: MediaStream | undefined;
-    let audio: AudioContext | undefined;
-    let raf = 0;
-
-    async function load() {
-      try {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: deviceId ? { deviceId: { exact: deviceId } } : true,
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        }
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const list = devices
-          .filter((d) => d.kind === "audioinput")
-          .map((d) => ({ deviceId: d.deviceId, label: d.label || "Microfone" }));
-        if (!cancelled) {
-          setMics(list);
-          window.nexApi.reportMicrophones(list);
-        }
-
-        audio = new AudioContext();
-        const src = audio.createMediaStreamSource(stream);
-        const analyser = audio.createAnalyser();
-        analyser.fftSize = 128;
-        src.connect(analyser);
-        const bins = new Uint8Array(analyser.frequencyBinCount);
-
-        const tick = () => {
-          if (cancelled) return;
-          analyser.getByteFrequencyData(bins);
-          let sum = 0;
-          for (let i = 1; i < 24; i++) sum += bins[i];
-          setLevel(Math.min(1, sum / (23 * 80)));
-          raf = requestAnimationFrame(tick);
-        };
-        tick();
-      } catch {
-        // mic unavailable
-      }
-    }
-
-    void load();
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf);
-      stream?.getTracks().forEach((t) => t.stop());
-      void audio?.close();
-    };
-  }, [deviceId]);
-
-  return { level, mics };
-}
-
 export function SettingsApp() {
   const [settings, setSettings] = useState<NexSettings | null>(null);
   const [status, setStatus] = useState<EngineStatus | null>(null);
+  const [mics, setMics] = useState<MicInfo[]>([]);
+  const [level, setLevel] = useState(0);
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [tab, setTab] = useState<TabId>("mic");
   const [groqInput, setGroqInput] = useState("");
@@ -125,21 +75,22 @@ export function SettingsApp() {
   const sandboxRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    void window.nexApi.getSettings().then(setSettings);
-    void window.nexApi.getEngineStatus().then(setStatus);
-    const offS = window.nexApi.onSettingsChanged(setSettings);
-    const offE = window.nexApi.onEngineStatusChanged(setStatus);
-    const offD = window.nexApi.onTranscriptDelivered((payload) => {
-      setLastTrial({ latencyMs: payload.latencyMs, engine: payload.engine });
-    });
+    void nexApi.getSettings().then(setSettings);
+    void nexApi.getEngineStatus().then(setStatus);
+    void nexApi.getMicrophones().then(setMics);
+
+    const unsubs = [
+      nexApi.onSettingsChanged(setSettings),
+      nexApi.onEngineStatusChanged(setStatus),
+      nexApi.onLevel((p) => setLevel(p.level)),
+      nexApi.onDelivered((payload) => {
+        setLastTrial({ latencyMs: payload.latencyMs, engine: payload.engine });
+      }),
+    ];
     return () => {
-      offS();
-      offE();
-      offD();
+      for (const p of unsubs) void p.then((fn) => fn());
     };
   }, []);
-
-  const { level, mics } = useLiveMicMeter(settings?.micDeviceId ?? "");
 
   if (!settings || !status) {
     return (
@@ -149,25 +100,26 @@ export function SettingsApp() {
     );
   }
 
-  const isMac = status.platform === "darwin";
+  const isMac = status.platform === "macos";
   const hotkeyLabel = isMac ? settings.hotkey.replace("Alt", "⌥") : settings.hotkey;
-  const selectableMics = mics.filter(
-    (m) => m.deviceId && m.deviceId !== "default" && m.deviceId !== "communications",
-  );
   const litBars = Math.round(level * METER_BARS);
 
   const patch = (next: Partial<NexSettings>) => {
-    void window.nexApi.updateSettings(next).then(setSettings);
+    void nexApi.updateSettings(next).then(setSettings);
+  };
+
+  const refreshMics = () => {
+    void nexApi.getMicrophones().then(setMics);
   };
 
   const handleChatGptLogin = async () => {
     setAuthBusy(true);
     setAuthError("");
     try {
-      await window.nexApi.loginChatGpt();
-      setStatus(await window.nexApi.getEngineStatus());
+      await nexApi.loginChatGpt();
+      setStatus(await nexApi.getEngineStatus());
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Falha ao entrar com ChatGPT");
+      setAuthError(err instanceof Error ? err.message : String(err));
     } finally {
       setAuthBusy(false);
     }
@@ -175,13 +127,13 @@ export function SettingsApp() {
 
   const handleSaveGroq = async () => {
     if (!groqInput.trim()) return;
-    setStatus(await window.nexApi.saveApiKey("groq", groqInput.trim()));
+    setStatus(await nexApi.saveApiKey("groq", groqInput.trim()));
     setGroqInput("");
   };
 
   const handleSaveOpenAi = async () => {
     if (!openaiInput.trim()) return;
-    setStatus(await window.nexApi.saveApiKey("openai", openaiInput.trim()));
+    setStatus(await nexApi.saveApiKey("openai", openaiInput.trim()));
     setOpenaiInput("");
   };
 
@@ -194,33 +146,36 @@ export function SettingsApp() {
             <span key={i} className={"el-meter-bar" + (i < litBars ? " is-lit" : "")} />
           ))}
         </div>
+        <button type="button" className="el-link-btn" onClick={refreshMics}>
+          Atualizar
+        </button>
       </div>
 
       <div className="el-mic-list">
         <button
           type="button"
-          className={"el-mic-row" + (settings.micDeviceId === "" ? " is-selected" : "")}
-          onClick={() => patch({ micDeviceId: "", micLabel: "Padrão do sistema" })}
+          className={"el-mic-row" + (settings.micName === "" ? " is-selected" : "")}
+          onClick={() => patch({ micName: "" })}
         >
           <span className="el-mic-name">Padrão do sistema</span>
-          {settings.micDeviceId === "" && <span className="el-mic-badge">Em uso</span>}
+          {settings.micName === "" && <span className="el-mic-badge">Em uso</span>}
         </button>
 
-        {selectableMics.map((mic) => (
+        {mics.map((mic) => (
           <button
-            key={mic.deviceId}
+            key={mic.name}
             type="button"
-            className={"el-mic-row" + (settings.micDeviceId === mic.deviceId ? " is-selected" : "")}
-            onClick={() => patch({ micDeviceId: mic.deviceId, micLabel: mic.label })}
+            className={"el-mic-row" + (settings.micName === mic.name ? " is-selected" : "")}
+            onClick={() => patch({ micName: mic.name })}
           >
-            <span className="el-mic-name">{mic.label}</span>
-            {settings.micDeviceId === mic.deviceId && <span className="el-mic-badge">Em uso</span>}
+            <span className="el-mic-name">{mic.name}</span>
+            {settings.micName === mic.name && <span className="el-mic-badge">Em uso</span>}
           </button>
         ))}
       </div>
 
       <p className="el-note">
-        Se usa fone Bluetooth, prefira o microfone do notebook ou USB para evitar modo ligação. Você também troca em 1 clique direto pela bandeja.
+        Se usa fone Bluetooth, prefira o microfone do notebook ou USB para manter o som em estéreo. Você também troca em 1 clique direto pela bandeja.
       </p>
     </>
   );
@@ -293,8 +248,8 @@ export function SettingsApp() {
                     <div className="el-row-title">Groq Whisper Turbo (alternativa grátis)</div>
                     <div className="el-row-hint">
                       {status.hasGroqKey
-                        ? "Chave Groq salva com segurança."
-                        : "Gere em console.groq.com/keys (~250ms de latência)."}
+                        ? "Chave Groq salva no cofre do sistema."
+                        : "Gere grátis em console.groq.com/keys (~250ms)."}
                     </div>
                     {!status.hasGroqKey && (
                       <div className="el-input-row" style={{ marginTop: 10 }}>
@@ -335,29 +290,11 @@ export function SettingsApp() {
               <div>
                 <h1 className="el-display">Escolha seu microfone.</h1>
                 <p className="el-lead">
-                  Fale normalmente e veja a barra responder em tempo real.
+                  Fale normalmente e confirme a barra reagindo em tempo real.
                 </p>
               </div>
 
               {renderMicSection()}
-
-              {isMac && !status.macAccessibilityGranted && (
-                <div className="el-card">
-                  <div className="el-row">
-                    <div>
-                      <div className="el-row-title">Permissão de Acessibilidade (macOS)</div>
-                      <div className="el-row-hint">Permite colar o texto ditado nos outros aplicativos.</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="el-btn is-sm"
-                      onClick={() => void window.nexApi.requestMacAccessibility()}
-                    >
-                      Autorizar Mac
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="el-footer">
                 <button type="button" className="el-btn" onClick={() => setStep(0)}>
@@ -382,15 +319,14 @@ export function SettingsApp() {
               <div>
                 <h1 className="el-display">Experimente agora.</h1>
                 <p className="el-lead">
-                  Clique no campo abaixo, diga <strong>&ldquo;Oi Nex&rdquo;</strong> ou aperte{" "}
-                  <span className="el-kbd">{hotkeyLabel}</span> e fale qualquer frase.
+                  Clique no campo abaixo, aperte <span className="el-kbd">{hotkeyLabel}</span> (ou clique na pílula na base da tela) e fale qualquer frase.
                 </p>
               </div>
 
               <textarea
                 ref={sandboxRef}
                 className="el-sandbox"
-                placeholder='Clique aqui e diga: "Oi Nex, testando minha voz no computador."'
+                placeholder={`Clique aqui, aperte ${hotkeyLabel} e fale algo agora…`}
                 value={sandboxText}
                 onChange={(e) => setSandboxText(e.target.value)}
               />
@@ -411,7 +347,7 @@ export function SettingsApp() {
                     className="el-btn is-primary"
                     onClick={() => {
                       patch({ onboardingDone: true });
-                      window.nexApi.closeSettings();
+                      void nexApi.hideSettings();
                     }}
                   >
                     Começar a usar
@@ -486,7 +422,7 @@ export function SettingsApp() {
             <div>
               <h1 className="el-page-title">Microfone</h1>
               <p className="el-page-sub">
-                Selecione qual entrada o Nex Voice escuta em segundo plano.
+                Captura nativa em Rust (`cpal`) com troca instantânea sem reiniciar.
               </p>
             </div>
             <div className="el-card">{renderMicSection()}</div>
@@ -498,7 +434,7 @@ export function SettingsApp() {
             <div>
               <h1 className="el-page-title">Fluxo de voz</h1>
               <p className="el-page-sub">
-                Ajuste como o texto entra nos seus aplicativos e quando o Oi Nex ativa.
+                Controle como o texto entra nos seus aplicativos e a pausa para envio.
               </p>
             </div>
 
@@ -547,57 +483,6 @@ export function SettingsApp() {
 
               <div className="el-row">
                 <div>
-                  <div className="el-row-title">Escutar &ldquo;Oi Nex&rdquo; mãos livres</div>
-                  <div className="el-row-hint">Além do atalho global {hotkeyLabel}.</div>
-                </div>
-                <Switch
-                  checked={settings.wakeWordEnabled}
-                  onChange={(v) => patch({ wakeWordEnabled: v })}
-                  label="Ativação mãos livres"
-                />
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Aceitar só &ldquo;Nex&rdquo;</div>
-                  <div className="el-row-hint">Ativa falando apenas &ldquo;Nex&rdquo;.</div>
-                </div>
-                <Switch
-                  checked={settings.allowSoloNex}
-                  onChange={(v) => patch({ allowSoloNex: v })}
-                  label="Aceitar só Nex"
-                />
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Voice Match</div>
-                  <div className="el-row-hint">
-                    {settings.voiceProfile
-                      ? "Voz calibrada (5/5). Ignora outras pessoas falando perto."
-                      : "Treine com 5 frases curtas para reconhecer sua voz."}
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {settings.voiceProfile && (
-                    <Switch
-                      checked={settings.voiceMatchEnabled}
-                      onChange={(v) => patch({ voiceMatchEnabled: v })}
-                      label="Ativar Voice Match"
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="el-btn is-sm"
-                    onClick={() => window.nexApi.triggerVoiceCommand("start-training")}
-                  >
-                    {settings.voiceProfile ? "Refazer" : "Treinar (0/5)"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="el-row">
-                <div>
                   <div className="el-row-title">Pílula visível em standby</div>
                   <div className="el-row-hint">Mantém a pílula discreta na base da tela.</div>
                 </div>
@@ -627,7 +512,7 @@ export function SettingsApp() {
             <div>
               <h1 className="el-page-title">Motores e Conta</h1>
               <p className="el-page-sub">
-                Todas as credenciais ficam criptografadas no cofre do sistema operacional.
+                Credenciais salvas exclusivamente no cofre criptografado do sistema operacional (Keychain / Windows Credential Manager).
               </p>
             </div>
 
@@ -679,9 +564,7 @@ export function SettingsApp() {
                     type="button"
                     className="el-btn is-sm"
                     onClick={() =>
-                      void window.nexApi
-                        .logoutChatGpt()
-                        .then(() => window.nexApi.getEngineStatus().then(setStatus))
+                      void nexApi.logoutChatGpt().then(() => nexApi.getEngineStatus().then(setStatus))
                     }
                   >
                     Sair
@@ -725,13 +608,13 @@ export function SettingsApp() {
               <div className="el-row">
                 <div style={{ flex: 1 }}>
                   <div className="el-row-title">
-                    OpenAI API Key {status.hasOpenAiKey ? "(salva)" : "(opcional)"}
+                    OpenAI API Key {status.hasOpenaiKey ? "(salva)" : "(opcional)"}
                   </div>
                   <div className="el-input-row" style={{ marginTop: 8 }}>
                     <input
                       type="password"
                       className="el-input"
-                      placeholder={status.hasOpenAiKey ? "••••••••" : "sk-…"}
+                      placeholder={status.hasOpenaiKey ? "••••••••" : "sk-…"}
                       value={openaiInput}
                       onChange={(e) => setOpenaiInput(e.target.value)}
                     />

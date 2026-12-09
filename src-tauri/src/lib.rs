@@ -1,0 +1,1059 @@
+mod audio;
+mod auth;
+mod paste;
+mod realtime;
+mod store;
+mod transcribe;
+
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, PhysicalPosition, State,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+use crate::audio::{encode_trimmed_wav_16k, list_microphones, spawn_audio_capture, AudioCaptureHandle, CapturedAudio, MicInfo};
+use crate::auth::{disconnect_chatgpt_oauth, get_chatgpt_status, start_chatgpt_oauth_login, ChatGptAuthStatus};
+use crate::paste::{current_foreground_window_id, paste_text_safely};
+use crate::realtime::RealtimeSession;
+use crate::store::{
+    get_secret, load_settings, save_settings, set_secret, EngineOption, NexSettings, PasteMode,
+    ResolvedEngine, SettingsPatch,
+};
+use crate::transcribe::{transcribe_groq, transcribe_openai};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub active_engine: ResolvedEngine,
+    pub chatgpt: ChatGptAuthStatus,
+    pub has_groq_key: bool,
+    pub has_openai_key: bool,
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceUiEvent {
+    pub phase: String, // "standby" | "listening" | "transcribing" | "sent" | "error"
+    pub status: String,
+    pub preview: String,
+    pub countdown: f32,
+    pub latency_ms: Option<u64>,
+    pub engine: Option<String>,
+    pub can_retry: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveredPayload {
+    pub text: String,
+    pub latency_ms: u64,
+    pub engine: String,
+}
+
+struct ActiveSession {
+    engine: ResolvedEngine,
+    language: String,
+    paste_mode: PasteMode,
+    expected_window: Option<String>,
+    realtime: Option<Arc<RealtimeSession>>,
+}
+
+pub struct AppState {
+    settings: Mutex<NexSettings>,
+    audio: Mutex<Option<AudioCaptureHandle>>,
+    session: Mutex<Option<ActiveSession>>,
+    last_failed: Mutex<Option<CapturedAudio>>,
+    processing: Mutex<bool>,
+    current_hotkey: Mutex<Option<Shortcut>>,
+}
+
+impl AppState {
+    fn new() -> Self {
+        Self {
+            settings: Mutex::new(load_settings()),
+            audio: Mutex::new(None),
+            session: Mutex::new(None),
+            last_failed: Mutex::new(None),
+            processing: Mutex::new(false),
+            current_hotkey: Mutex::new(None),
+        }
+    }
+}
+
+fn emit_ui(app: &AppHandle, ev: VoiceUiEvent) {
+    let _ = app.emit("voice:state", ev);
+}
+
+async fn compute_engine_status(settings: &NexSettings) -> EngineStatus {
+    let chatgpt = get_chatgpt_status().await;
+    let has_groq_key = get_secret("groq_api_key").is_some();
+    let has_openai_key = get_secret("openai_api_key").is_some();
+
+    let active_engine = match settings.engine {
+        EngineOption::ChatgptRealtime if chatgpt.connected => ResolvedEngine::ChatgptRealtime,
+        EngineOption::Groq if has_groq_key => ResolvedEngine::Groq,
+        EngineOption::Openai if has_openai_key => ResolvedEngine::Openai,
+        _ => {
+            if chatgpt.connected {
+                ResolvedEngine::ChatgptRealtime
+            } else if has_groq_key {
+                ResolvedEngine::Groq
+            } else if has_openai_key {
+                ResolvedEngine::Openai
+            } else {
+                ResolvedEngine::None
+            }
+        }
+    };
+
+    EngineStatus {
+        active_engine,
+        chatgpt,
+        has_groq_key,
+        has_openai_key,
+        platform: std::env::consts::OS.to_string(),
+    }
+}
+
+fn start_or_restart_audio(app: &AppHandle, state: &AppState) {
+    let mic_name = state
+        .settings
+        .lock()
+        .map(|s| s.mic_name.clone())
+        .unwrap_or_default();
+
+    if let Ok(mut guard) = state.audio.lock() {
+        if let Some(old) = guard.take() {
+            old.stop();
+        }
+    }
+
+    let app_clone = app.clone();
+    match spawn_audio_capture(mic_name, move |level_payload| {
+        let _ = app_clone.emit("voice:level", level_payload);
+    }) {
+        Ok(handle) => {
+            if let Ok(mut guard) = state.audio.lock() {
+                *guard = Some(handle);
+            }
+            emit_ui(
+                app,
+                VoiceUiEvent {
+                    phase: "standby".into(),
+                    status: "Pronto".into(),
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: false,
+                },
+            );
+        }
+        Err(err) => {
+            emit_ui(
+                app,
+                VoiceUiEvent {
+                    phase: "error".into(),
+                    status: err,
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: false,
+                },
+            );
+        }
+    }
+}
+
+fn open_settings_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn position_overlay_bottom_center(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let work = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let w = (520.0 * scale) as i32;
+        let h = (120.0 * scale) as i32;
+        let x = work.position.x + (work.size.width as i32 - w) / 2;
+        let y = work.position.y + work.size.height as i32 - h;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = win.set_ignore_cursor_events(true);
+}
+
+fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
+    let Some(tray) = app.tray_by_id("main-tray") else {
+        return;
+    };
+    let settings = state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let mics = list_microphones();
+
+    let Ok(talk_item) = MenuItem::with_id(
+        app,
+        "talk",
+        format!("Falar agora ({})", settings.hotkey),
+        true,
+        None::<&str>,
+    ) else {
+        return;
+    };
+
+    let Ok(mic_default) = CheckMenuItem::with_id(
+        app,
+        "mic::__default__",
+        "Padrão do sistema",
+        true,
+        settings.mic_name.is_empty(),
+        None::<&str>,
+    ) else {
+        return;
+    };
+
+    let mut mic_sub_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> =
+        vec![Box::new(mic_default)];
+    for m in &mics {
+        if let Ok(item) = CheckMenuItem::with_id(
+            app,
+            format!("mic::{}", m.name),
+            &m.name,
+            true,
+            settings.mic_name == m.name,
+            None::<&str>,
+        ) {
+            mic_sub_items.push(Box::new(item));
+        }
+    }
+    let mic_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        mic_sub_items.iter().map(|b| b.as_ref()).collect();
+    let active_mic_label = if settings.mic_name.is_empty() {
+        "Padrão do sistema".to_string()
+    } else {
+        settings.mic_name.clone()
+    };
+    let Ok(mic_submenu) =
+        Submenu::with_items(app, format!("Microfone: {active_mic_label}"), true, &mic_refs)
+    else {
+        return;
+    };
+
+    let Ok(mode_paste) = CheckMenuItem::with_id(
+        app,
+        "mode::paste",
+        "Só colar texto",
+        true,
+        settings.paste_mode == PasteMode::Paste,
+        None::<&str>,
+    ) else {
+        return;
+    };
+    let Ok(mode_enter) = CheckMenuItem::with_id(
+        app,
+        "mode::paste-enter",
+        "Colar e enviar (Enter)",
+        true,
+        settings.paste_mode == PasteMode::PasteEnter,
+        None::<&str>,
+    ) else {
+        return;
+    };
+    let Ok(mode_submenu) = Submenu::with_items(
+        app,
+        "Ao terminar",
+        true,
+        &[&mode_paste, &mode_enter],
+    ) else {
+        return;
+    };
+
+    let Ok(sep1) = PredefinedMenuItem::separator(app) else { return };
+    let Ok(sep2) = PredefinedMenuItem::separator(app) else { return };
+    let Ok(open_item) = MenuItem::with_id(app, "open", "Abrir Nex Voice…", true, None::<&str>) else {
+        return;
+    };
+    let Ok(quit_item) = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>) else {
+        return;
+    };
+
+    if let Ok(menu) = Menu::with_items(
+        app,
+        &[
+            &talk_item,
+            &sep1,
+            &mic_submenu,
+            &mode_submenu,
+            &sep2,
+            &open_item,
+            &quit_item,
+        ],
+    ) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn begin_or_finish_listening(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+
+        // If already listening, finish & transcribe immediately
+        let is_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
+        if is_listening {
+            finish_listening(app.clone()).await;
+            return;
+        }
+
+        // Ignore if transcribing right now
+        if state.processing.lock().map(|g| *g).unwrap_or(false) {
+            return;
+        }
+
+        let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+        let status = compute_engine_status(&settings).await;
+        if status.active_engine == ResolvedEngine::None {
+            emit_ui(
+                &app,
+                VoiceUiEvent {
+                    phase: "error".into(),
+                    status: "Conecte o ChatGPT ou Groq nos Ajustes".into(),
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: false,
+                },
+            );
+            open_settings_window(&app);
+            return;
+        }
+
+        // Snapshot target foreground window at start so we never paste into wrong app later
+        let expected_window = current_foreground_window_id();
+
+        let realtime = if status.active_engine == ResolvedEngine::ChatgptRealtime {
+            let app_delta = app.clone();
+            Some(RealtimeSession::spawn(settings.language.clone(), move |text| {
+                emit_ui(
+                    &app_delta,
+                    VoiceUiEvent {
+                        phase: "listening".into(),
+                        status: "Ouvindo…".into(),
+                        preview: text,
+                        countdown: 0.0,
+                        latency_ms: None,
+                        engine: Some("chatgpt-realtime".into()),
+                        can_retry: false,
+                    },
+                );
+            }))
+        } else {
+            None
+        };
+
+        // Attach audio forwarding to RealtimeSession cleanly using Arc
+        let rt_arc = realtime.map(Arc::new);
+        if let Ok(audio_guard) = state.audio.lock() {
+            if let Some(ref handle) = *audio_guard {
+                if let Ok(mut rec) = handle.recording.lock() {
+                    let now = Instant::now();
+                    rec.active = true;
+                    rec.samples.clear();
+                    rec.heard = false;
+                    rec.first_speech_idx = 0;
+                    rec.last_speech_idx = 0;
+                    rec.started_at = now;
+                    rec.last_speech_at = now;
+                    rec.on_pcm24k = rt_arc.as_ref().map(|rt| {
+                        let rt_c = rt.clone();
+                        Box::new(move |b64: String| {
+                            rt_c.append_pcm24k_base64(b64);
+                        }) as Box<dyn Fn(String) + Send>
+                    });
+                }
+            }
+        }
+
+        if let Ok(mut sess) = state.session.lock() {
+            *sess = Some(ActiveSession {
+                engine: status.active_engine.clone(),
+                language: settings.language.clone(),
+                paste_mode: settings.paste_mode.clone(),
+                expected_window,
+                realtime: rt_arc,
+            });
+        }
+
+        emit_ui(
+            &app,
+            VoiceUiEvent {
+                phase: "listening".into(),
+                status: "Ouvindo…".into(),
+                preview: String::new(),
+                countdown: 0.0,
+                latency_ms: None,
+                engine: None,
+                can_retry: false,
+            },
+        );
+
+        // Background silence watcher for this session (respects 600ms anti-anxiety bar delay)
+        let app_watch = app.clone();
+        let delay_ms = settings.silence_delay_ms;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(75)).await;
+                let state = app_watch.state::<AppState>();
+                let still_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
+                if !still_listening {
+                    break;
+                }
+
+                let snapshot = state.audio.lock().ok().and_then(|ag| {
+                    ag.as_ref().and_then(|h| {
+                        h.recording.lock().ok().map(|r| {
+                            (
+                                r.heard,
+                                r.started_at.elapsed().as_millis() as u64,
+                                r.last_speech_at.elapsed().as_millis() as u64,
+                            )
+                        })
+                    })
+                });
+
+                let Some((heard, total_ms, silence_ms)) = snapshot else {
+                    break;
+                };
+
+                if heard && silence_ms >= 600 && silence_ms < delay_ms {
+                    let progress = ((silence_ms - 600) as f32 / (delay_ms.saturating_sub(600).max(200)) as f32)
+                        .clamp(0.0, 1.0);
+                    let _ = app_watch.emit("voice:countdown", progress);
+                } else {
+                    let _ = app_watch.emit("voice:countdown", 0.0f32);
+                }
+
+                if (heard && silence_ms >= delay_ms) || (!heard && total_ms > 12_000) || total_ms > 120_000 {
+                    finish_listening(app_watch.clone()).await;
+                    break;
+                }
+            }
+        });
+    });
+}
+
+async fn finish_listening(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let active = match state.session.lock().ok().and_then(|mut g| g.take()) {
+        Some(s) => s,
+        None => return,
+    };
+
+    if let Ok(mut p) = state.processing.lock() {
+        *p = true;
+    }
+
+    let captured = state
+        .audio
+        .lock()
+        .ok()
+        .and_then(|ag| {
+            ag.as_ref().and_then(|h| {
+                h.recording.lock().ok().map(|mut r| {
+                    r.active = false;
+                    r.on_pcm24k = None;
+                    CapturedAudio {
+                        samples: std::mem::take(&mut r.samples),
+                        sample_rate: r.sample_rate,
+                        first_speech_idx: r.first_speech_idx,
+                        last_speech_idx: r.last_speech_idx,
+                        heard: r.heard,
+                    }
+                })
+            })
+        })
+        .unwrap_or(CapturedAudio {
+            samples: Vec::new(),
+            sample_rate: 48_000,
+            first_speech_idx: 0,
+            last_speech_idx: 0,
+            heard: false,
+        });
+
+    if !captured.heard || captured.samples.is_empty() {
+        if let Some(rt) = active.realtime {
+            rt.cancel();
+        }
+        if let Ok(mut p) = state.processing.lock() {
+            *p = false;
+        }
+        emit_ui(
+            &app,
+            VoiceUiEvent {
+                phase: "standby".into(),
+                status: "Pronto".into(),
+                preview: String::new(),
+                countdown: 0.0,
+                latency_ms: None,
+                engine: None,
+                can_retry: false,
+            },
+        );
+        return;
+    }
+
+    emit_ui(
+        &app,
+        VoiceUiEvent {
+            phase: "transcribing".into(),
+            status: "Transcrevendo…".into(),
+            preview: String::new(),
+            countdown: 0.0,
+            latency_ms: None,
+            engine: None,
+            can_retry: false,
+        },
+    );
+
+    let result: Result<(String, u64, String), String> = match active.engine {
+        ResolvedEngine::ChatgptRealtime => {
+            if let Some(rt) = active.realtime {
+                match rt.commit_and_wait().await {
+                    Ok((text, ms)) if !text.trim().is_empty() => {
+                        Ok((text, ms, "chatgpt-realtime".into()))
+                    }
+                    Err(rt_err) => {
+                        // Automatic fallback to Groq if user has Groq key configured
+                        if get_secret("groq_api_key").is_some() {
+                            let wav = encode_trimmed_wav_16k(
+                                &captured.samples,
+                                captured.sample_rate,
+                                captured.first_speech_idx,
+                                captured.last_speech_idx,
+                            );
+                            transcribe_groq(wav, &active.language, None)
+                                .await
+                                .map(|(t, ms)| (t, ms, "groq".into()))
+                        } else {
+                            Err(rt_err)
+                        }
+                    }
+                    Ok(_) => Err("Nenhuma fala reconhecida.".into()),
+                }
+            } else {
+                Err("Sessão Realtime indisponível.".into())
+            }
+        }
+        ResolvedEngine::Groq => {
+            let wav = encode_trimmed_wav_16k(
+                &captured.samples,
+                captured.sample_rate,
+                captured.first_speech_idx,
+                captured.last_speech_idx,
+            );
+            transcribe_groq(wav, &active.language, None)
+                .await
+                .map(|(t, ms)| (t, ms, "groq".into()))
+        }
+        ResolvedEngine::Openai => {
+            let wav = encode_trimmed_wav_16k(
+                &captured.samples,
+                captured.sample_rate,
+                captured.first_speech_idx,
+                captured.last_speech_idx,
+            );
+            transcribe_openai(wav, &active.language)
+                .await
+                .map(|(t, ms)| (t, ms, "openai".into()))
+        }
+        ResolvedEngine::None => Err("Nenhum motor configurado.".into()),
+    };
+
+    if let Ok(mut p) = state.processing.lock() {
+        *p = false;
+    }
+
+    match result {
+        Ok((text, latency_ms, engine_name)) if !text.trim().is_empty() => {
+            let clean = text.trim().to_string();
+            // Check if Settings onboarding sandbox is focused: deliver without Enter
+            let onboarding_open = state
+                .settings
+                .lock()
+                .map(|s| !s.onboarding_done)
+                .unwrap_or(false);
+            let mode = if onboarding_open {
+                PasteMode::Paste
+            } else {
+                active.paste_mode
+            };
+
+            let expected = active.expected_window.clone();
+            let clean_paste = clean.clone();
+            let paste_res = tokio::task::spawn_blocking(move || {
+                paste_text_safely(&clean_paste, mode, expected.as_deref())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+
+            match paste_res {
+                Ok(()) => {
+                    if let Ok(mut f) = state.last_failed.lock() {
+                        *f = None;
+                    }
+                    let _ = app.emit(
+                        "voice:delivered",
+                        DeliveredPayload {
+                            text: clean.clone(),
+                            latency_ms,
+                            engine: engine_name.clone(),
+                        },
+                    );
+                    emit_ui(
+                        &app,
+                        VoiceUiEvent {
+                            phase: "sent".into(),
+                            status: "Enviado".into(),
+                            preview: clean,
+                            countdown: 0.0,
+                            latency_ms: Some(latency_ms),
+                            engine: Some(engine_name),
+                            can_retry: false,
+                        },
+                    );
+                    let app_reset = app.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        let st = app_reset.state::<AppState>();
+                        let busy = st.session.lock().map(|g| g.is_some()).unwrap_or(false)
+                            || st.processing.lock().map(|g| *g).unwrap_or(false);
+                        if !busy {
+                            emit_ui(
+                                &app_reset,
+                                VoiceUiEvent {
+                                    phase: "standby".into(),
+                                    status: "Pronto".into(),
+                                    preview: String::new(),
+                                    countdown: 0.0,
+                                    latency_ms: None,
+                                    engine: None,
+                                    can_retry: false,
+                                },
+                            );
+                        }
+                    });
+                }
+                Err(paste_err) => {
+                    emit_ui(
+                        &app,
+                        VoiceUiEvent {
+                            phase: "error".into(),
+                            status: paste_err,
+                            preview: String::new(),
+                            countdown: 0.0,
+                            latency_ms: None,
+                            engine: None,
+                            can_retry: false,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(_) => {
+            emit_ui(
+                &app,
+                VoiceUiEvent {
+                    phase: "standby".into(),
+                    status: "Pronto".into(),
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: false,
+                },
+            );
+        }
+        Err(err) => {
+            if let Ok(mut f) = state.last_failed.lock() {
+                *f = Some(captured);
+            }
+            emit_ui(
+                &app,
+                VoiceUiEvent {
+                    phase: "error".into(),
+                    status: err,
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: true,
+                },
+            );
+        }
+    }
+}
+
+fn register_hotkey(app: &AppHandle, state: &AppState, hotkey_str: &str) {
+    if let Ok(mut guard) = state.current_hotkey.lock() {
+        if let Some(old) = guard.take() {
+            let _ = app.global_shortcut().unregister(old);
+        }
+        if let Ok(parsed) = hotkey_str.parse::<Shortcut>() {
+            let app_cb = app.clone();
+            if app
+                .global_shortcut()
+                .on_shortcut(parsed, move |_app, _sc, ev| {
+                    if ev.state == ShortcutState::Pressed {
+                        begin_or_finish_listening(app_cb.clone());
+                    }
+                })
+                .is_ok()
+            {
+                *guard = Some(parsed);
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Tauri Commands (typed IPC)
+// =========================================================================
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> NexSettings {
+    state.settings.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: SettingsPatch,
+) -> Result<NexSettings, String> {
+    let mic_changed = patch.mic_name.is_some();
+    let hotkey_changed = patch.hotkey.clone();
+    let next = {
+        let mut guard = state.settings.lock().map_err(|_| "Lock error".to_string())?;
+        guard.apply_patch(patch);
+        save_settings(&guard)?;
+        guard.clone()
+    };
+    if mic_changed {
+        start_or_restart_audio(&app, &state);
+    }
+    if let Some(hk) = hotkey_changed {
+        register_hotkey(&app, &state, &hk);
+    }
+    rebuild_tray_menu(&app, &state);
+    let _ = app.emit("settings:changed", next.clone());
+    let eng = compute_engine_status(&next).await;
+    let _ = app.emit("engine:statusChanged", eng);
+    Ok(next)
+}
+
+#[tauri::command]
+async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    Ok(compute_engine_status(&settings).await)
+}
+
+#[tauri::command]
+fn get_microphones() -> Vec<MicInfo> {
+    list_microphones()
+}
+
+#[tauri::command]
+async fn save_api_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: String,
+    key: String,
+) -> Result<EngineStatus, String> {
+    match provider.as_str() {
+        "groq" => set_secret("groq_api_key", &key)?,
+        "openai" => set_secret("openai_api_key", &key)?,
+        _ => return Err("Provedor desconhecido.".into()),
+    }
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let status = compute_engine_status(&settings).await;
+    let _ = app.emit("engine:statusChanged", status.clone());
+    Ok(status)
+}
+
+#[tauri::command]
+async fn login_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<ChatGptAuthStatus, String> {
+    let auth_status = start_chatgpt_oauth_login().await?;
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let status = compute_engine_status(&settings).await;
+    let _ = app.emit("engine:statusChanged", status);
+    Ok(auth_status)
+}
+
+#[tauri::command]
+async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<ChatGptAuthStatus, String> {
+    disconnect_chatgpt_oauth();
+    let auth_status = get_chatgpt_status().await;
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let status = compute_engine_status(&settings).await;
+    let _ = app.emit("engine:statusChanged", status);
+    Ok(auth_status)
+}
+
+#[tauri::command]
+fn toggle_listening(app: AppHandle) {
+    begin_or_finish_listening(app);
+}
+
+#[tauri::command]
+fn cancel_listening(app: AppHandle, state: State<'_, AppState>) {
+    if let Ok(mut sess) = state.session.lock() {
+        if let Some(active) = sess.take() {
+            if let Some(rt) = active.realtime {
+                rt.cancel();
+            }
+        }
+    }
+    if let Ok(ag) = state.audio.lock() {
+        if let Some(ref h) = *ag {
+            if let Ok(mut r) = h.recording.lock() {
+                r.active = false;
+                r.on_pcm24k = None;
+                r.samples.clear();
+            }
+        }
+    }
+    emit_ui(
+        &app,
+        VoiceUiEvent {
+            phase: "standby".into(),
+            status: "Pronto".into(),
+            preview: String::new(),
+            countdown: 0.0,
+            latency_ms: None,
+            engine: None,
+            can_retry: false,
+        },
+    );
+}
+
+#[tauri::command]
+async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let saved = state.last_failed.lock().ok().and_then(|mut g| g.take());
+    let Some(captured) = saved else {
+        begin_or_finish_listening(app);
+        return Ok(());
+    };
+
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    emit_ui(
+        &app,
+        VoiceUiEvent {
+            phase: "transcribing".into(),
+            status: "Tentando novamente…".into(),
+            preview: String::new(),
+            countdown: 0.0,
+            latency_ms: None,
+            engine: None,
+            can_retry: false,
+        },
+    );
+
+    let wav = encode_trimmed_wav_16k(
+        &captured.samples,
+        captured.sample_rate,
+        captured.first_speech_idx,
+        captured.last_speech_idx,
+    );
+
+    let res = if get_secret("groq_api_key").is_some() {
+        transcribe_groq(wav, &settings.language, None)
+            .await
+            .map(|(t, ms)| (t, ms, "groq".to_string()))
+    } else if get_secret("openai_api_key").is_some() {
+        transcribe_openai(wav, &settings.language)
+            .await
+            .map(|(t, ms)| (t, ms, "openai".to_string()))
+    } else {
+        Err("Sem motor REST configurado para reenvio.".into())
+    };
+
+    match res {
+        Ok((text, latency_ms, eng)) if !text.trim().is_empty() => {
+            let mode = settings.paste_mode;
+            let txt = text.trim().to_string();
+            let txt_c = txt.clone();
+            let _ = tokio::task::spawn_blocking(move || paste_text_safely(&txt_c, mode, None)).await;
+            emit_ui(
+                &app,
+                VoiceUiEvent {
+                    phase: "sent".into(),
+                    status: "Enviado".into(),
+                    preview: txt,
+                    countdown: 0.0,
+                    latency_ms: Some(latency_ms),
+                    engine: Some(eng),
+                    can_retry: false,
+                },
+            );
+            Ok(())
+        }
+        Err(err) => {
+            if let Ok(mut f) = state.last_failed.lock() {
+                *f = Some(captured);
+            }
+            emit_ui(
+                &app,
+                VoiceUiEvent {
+                    phase: "error".into(),
+                    status: err,
+                    preview: String::new(),
+                    countdown: 0.0,
+                    latency_ms: None,
+                    engine: None,
+                    can_retry: true,
+                },
+            );
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) {
+    open_settings_window(&app);
+}
+
+#[tauri::command]
+fn hide_settings(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.hide();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(AppState::new())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let state = app.state::<AppState>();
+
+            position_overlay_bottom_center(&handle);
+
+            // Hide settings window on close instead of quitting the background voice app
+            if let Some(settings_win) = app.get_webview_window("settings") {
+                let win_clone = settings_win.clone();
+                settings_win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_clone.hide();
+                    }
+                });
+            }
+
+            // Build System Tray with 1-click microphone switcher
+            let icon = app.default_window_icon().cloned();
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray").tooltip("Nex Voice");
+            if let Some(ic) = icon {
+                tray_builder = tray_builder.icon(ic);
+            }
+            let _tray = tray_builder
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref();
+                    let state = app.state::<AppState>();
+                    if id == "talk" {
+                        begin_or_finish_listening(app.clone());
+                    } else if id == "open" {
+                        open_settings_window(app);
+                    } else if id == "quit" {
+                        if let Ok(mut ag) = state.audio.lock() {
+                            if let Some(h) = ag.take() {
+                                h.stop();
+                            }
+                        }
+                        app.exit(0);
+                    } else if let Some(mic) = id.strip_prefix("mic::") {
+                        let next_mic = if mic == "__default__" {
+                            String::new()
+                        } else {
+                            mic.to_string()
+                        };
+                        if let Ok(mut s) = state.settings.lock() {
+                            s.mic_name = next_mic;
+                            let _ = save_settings(&s);
+                            let _ = app.emit("settings:changed", s.clone());
+                        }
+                        start_or_restart_audio(app, &state);
+                        rebuild_tray_menu(app, &state);
+                    } else if id == "mode::paste" || id == "mode::paste-enter" {
+                        let mode = if id == "mode::paste-enter" {
+                            PasteMode::PasteEnter
+                        } else {
+                            PasteMode::Paste
+                        };
+                        if let Ok(mut s) = state.settings.lock() {
+                            s.paste_mode = mode;
+                            let _ = save_settings(&s);
+                            let _ = app.emit("settings:changed", s.clone());
+                        }
+                        rebuild_tray_menu(app, &state);
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        open_settings_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            rebuild_tray_menu(&handle, &state);
+
+            let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+            register_hotkey(&handle, &state, &settings.hotkey);
+            start_or_restart_audio(&handle, &state);
+
+            if !settings.onboarding_done {
+                open_settings_window(&handle);
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            update_settings,
+            get_engine_status,
+            get_microphones,
+            save_api_key,
+            login_chatgpt,
+            logout_chatgpt,
+            toggle_listening,
+            cancel_listening,
+            retry_last,
+            open_settings,
+            hide_settings,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Nex Voice");
+}

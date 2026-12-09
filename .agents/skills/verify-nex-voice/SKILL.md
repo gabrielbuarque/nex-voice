@@ -1,19 +1,14 @@
 ---
 name: verify-nex-voice
-description: "Verify Nex Voice builds, types, design invariants, and Electron bundle before shipping changes."
+description: "Verify Nex Voice (Rust + Tauri v2) types, frontend build, Rust compilation, and design invariants."
 ---
 
 # Verify Nex Voice
 
-Run before declaring any change in `nex-voice` complete:
-
-1. `npm run typecheck` — must exit 0 with zero TypeScript errors across `electron/` and `src/`.
-2. `npm run build` — must emit `dist/index.html`, `dist/settings.html`, `dist-electron/main.cjs`, and `dist-electron/preload.cjs`.
-3. Check invariants from `AGENTS.md`:
-   - No raw tokens or API keys sent over IPC to renderer.
-   - Overlay window remains `focusable: false` and `setIgnoreMouseEvents(true, { forward: true })` outside interactive pill elements.
-   - `~/.codex/auth.json` is strictly read-only.
-   - Microphone switching works in both Settings and System Tray.
-4. Check `DESIGN.md`:
-   - Pill remains `#050505`, 40px height, Dynamic Island width morph, centered SVG `×`, silver standby → `#F28B54` orange listening/transcribing.
-   - No nested bordered boxes inside settings cards.
+1. `npm run typecheck` — must exit 0.
+2. `npm run build` — must emit `dist/index.html` and `dist/settings.html`.
+3. Where Rust is installed (or via GitHub Actions): `cargo check --manifest-path src-tauri/Cargo.toml` and `npx tauri build`.
+4. Verify invariants in `AGENTS.md` and `DESIGN.md`:
+   - Secrets stored only in OS `keyring`, never plaintext, never sent to WebView.
+   - Foreground window checked before global paste/Enter.
+   - Pill `#050505` + `JarvisCore` `#F28B54` active; Hub & Onboarding ElevenLabs Editorial Light.

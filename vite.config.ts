@@ -3,8 +3,8 @@ import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 
 export default defineConfig({
-  base: "./",
   plugins: [react()],
+  clearScreen: false,
   server: {
     host: "127.0.0.1",
     port: 5179,
@@ -13,6 +13,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    target: ["es2022", "chrome110", "safari15"],
     rollupOptions: {
       input: {
         overlay: resolve(__dirname, "index.html"),

@@ -1,33 +1,26 @@
 # Nex Voice
 
-Open-source hands-free voice dictation for **Windows** and **macOS** — inspired by Wispr Flow and Jarvis.
+Ultra-fast open-source voice dictation for **Windows** and **macOS** — built in **Rust + Tauri v2**.
 
-Speak naturally into **any app** (WhatsApp, Slack, Notion, VS Code, Chrome, ChatGPT, terminals) using **"Oi Nex"** wake word or **`Alt+Space` / `⌥+Space`**, with a minimalist floating 3D particle pill and sub-second transcription.
+- **Tiny & native:** native Rust audio capture (`cpal`), WebSockets (`tokio-tungstenite`), OS Keychain (`keyring`), and global paste (`enigo` + `arboard`). No Electron memory bloat.
+- **ChatGPT Realtime included:** uses your existing ChatGPT Plus/Pro subscription via 1-click Sign in with ChatGPT (or auto-detects `~/.codex/auth.json` if you use Codex CLI).
+- **Groq Whisper Large v3 Turbo (~250ms):** free-tier alternative with automatic fallback.
+- **Jarvis 3D Particle Pill:** floating `#050505` Dynamic Island pill that never steals focus, smoothly morphing into `#F28B54` orange while reacting to your voice.
+- **Effortless 1-Click Microphone Picker:** live 20-bar audio meter in Settings/Onboarding + instant switching directly from the System Tray.
+- **Window-safe Paste:** verifies your active window didn't change before pasting or pressing Enter, and restores your previous clipboard.
 
-## Highlights
+## Install (Windows & macOS)
 
-- **ChatGPT Realtime included** — uses your existing ChatGPT Plus/Pro subscription via 1-click Sign in with ChatGPT (or auto-detects `~/.codex/auth.json` if you use Codex CLI). No separate API billing required.
-- **Groq Whisper Large v3 Turbo (~250ms)** — free tier alternative with background chunked streaming.
-- **Jarvis 3D Particle Pill** — floating `#050505` Dynamic Island pill that never steals focus from your active app, smoothly morphing into `#F28B54` orange while reacting to your voice.
-- **Effortless Microphone Picker** — switch microphones in 1 click from the System Tray or Settings with a live audio-level meter.
-- **Hands-free or Push-to-Talk** — wake up with `"Oi Nex"` / `"Nex"` (with 5-sample local Voice Match) or press `Alt+Space` (`⌥+Space` on macOS).
-- **Paste or Paste + Enter** — choose between dictating into documents (paste only) or auto-sending in chat apps (paste + Enter), always restoring your previous clipboard.
+Download the latest `.exe` (Windows) or `.dmg` (Apple Silicon / Intel Mac) from **GitHub Releases**, built automatically by `.github/workflows/release.yml`.
 
-## Quick Start (Development)
+## Local Development
+
+Requires Node.js 22+ and the [Rust toolchain](https://rustup.rs/).
 
 ```bash
 npm install
-npm run start
+npx tauri dev
 ```
-
-## Build Installers
-
-```bash
-npm run dist:win   # Windows (.exe NSIS + portable)
-npm run dist:mac   # macOS (.dmg arm64 + x64)
-```
-
-Pushing a git tag `v*` triggers `.github/workflows/release.yml` to automatically build and publish Windows + macOS installers on GitHub Releases.
 
 ## License
 
