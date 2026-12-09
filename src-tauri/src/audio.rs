@@ -214,7 +214,7 @@ pub fn spawn_audio_capture<F>(
     on_level: F,
 ) -> Result<AudioCaptureHandle, String>
 where
-    F: Fn(AudioLevelPayload) + Send + 'static,
+    F: Fn(AudioLevelPayload) + Send + Sync + 'static,
 {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let recording = Arc::new(Mutex::new(RecordingState::default()));
