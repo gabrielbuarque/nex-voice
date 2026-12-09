@@ -7,6 +7,8 @@ mod transcribe;
 mod dictionary;
 mod polish;
 mod wakeword;
+#[cfg(target_os = "macos")]
+mod microphone_permission;
 
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -172,6 +174,9 @@ fn sync_wake_settings_to_audio(state: &AppState) {
 }
 
 fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    if microphone_permission_status() != "authorized" {
+        return Err("Permita o acesso ao microfone nos Ajustes do Nex Voice.".into());
+    }
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let profile = load_wake_profile();
 
@@ -1092,6 +1097,38 @@ fn get_microphones(app: AppHandle, state: State<'_, AppState>) -> Vec<MicInfo> {
 }
 
 #[tauri::command]
+fn microphone_permission_status() -> &'static str {
+    #[cfg(target_os = "macos")]
+    { return microphone_permission::status(); }
+    #[cfg(not(target_os = "macos"))]
+    { "authorized" }
+}
+
+#[tauri::command]
+async fn request_microphone_permission(app: AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    let status = microphone_permission::request().await;
+    #[cfg(not(target_os = "macos"))]
+    let status = "authorized";
+    if status == "authorized" {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            start_or_restart_audio(&app, &state)
+        }).await.map_err(|e| e.to_string())??;
+    }
+    Ok(status.to_string())
+}
+
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn save_api_key(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1413,7 +1450,9 @@ pub fn run() {
 
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
-            let _ = start_or_restart_audio(&handle, &state);
+            if microphone_permission_status() == "authorized" {
+                let _ = start_or_restart_audio(&handle, &state);
+            }
 
             if !settings.onboarding_done {
                 open_settings_window(&handle);
@@ -1426,6 +1465,9 @@ pub fn run() {
             update_settings,
             get_engine_status,
             get_microphones,
+            microphone_permission_status,
+            request_microphone_permission,
+            open_microphone_settings,
             save_api_key,
             login_chatgpt,
             logout_chatgpt,

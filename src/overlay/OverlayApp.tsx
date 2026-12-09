@@ -44,7 +44,6 @@ export function OverlayApp() {
   const soundsRef = useRef(true);
   soundsRef.current = settings?.sounds ?? true;
   const prevPhaseRef = useRef<VoicePhase>("standby");
-  const prevTrainStepRef = useRef(-1);
 
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
@@ -66,11 +65,8 @@ export function OverlayApp() {
         if (soundsRef.current) {
           if (ev.completed) {
             playChime("send");
-          } else if (ev.active && ev.step > prevTrainStepRef.current && prevTrainStepRef.current >= 0) {
-            playChime("wake");
           }
         }
-        prevTrainStepRef.current = ev.active ? ev.step : -1;
         setTraining(ev.active ? ev : null);
       }),
       nexApi.onVoiceState((ev) => {

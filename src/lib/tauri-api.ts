@@ -79,6 +79,9 @@ export const nexApi = {
   updateSettings: (patch: Partial<NexSettings>) => invoke<NexSettings>("update_settings", { patch }),
   getEngineStatus: () => invoke<EngineStatus>("get_engine_status"),
   getMicrophones: () => invoke<MicInfo[]>("get_microphones"),
+  microphonePermissionStatus: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("microphone_permission_status"),
+  requestMicrophonePermission: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("request_microphone_permission"),
+  openMicrophoneSettings: () => invoke<void>("open_microphone_settings"),
   saveApiKey: (provider: "groq" | "openai", key: string) =>
     invoke<EngineStatus>("save_api_key", { provider, key }),
   loginChatGpt: () => invoke<ChatGptAuthStatus>("login_chatgpt"),
