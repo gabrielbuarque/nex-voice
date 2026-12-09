@@ -1470,13 +1470,20 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            rebuild_tray_menu(&handle, &state);
-
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
-            if microphone_permission_status() == "authorized" {
-                let _ = start_or_restart_audio(&handle, &state);
-            }
+            let tray_app = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = tray_app.state::<AppState>();
+                rebuild_tray_menu(&tray_app, &state);
+            });
+            let audio_app = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if microphone_permission_status() == "authorized" {
+                    let state = audio_app.state::<AppState>();
+                    let _ = start_or_restart_audio(&audio_app, &state);
+                }
+            });
 
             if !settings.onboarding_done {
                 open_settings_window(&handle);
