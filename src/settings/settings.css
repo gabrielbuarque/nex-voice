@@ -1,0 +1,430 @@
+:root {
+  --bg-canvas: #0e0e0d;
+  --bg-surface: #171715;
+  --bg-surface-hover: #1f1f1c;
+  --border-hairline: rgba(242, 240, 234, 0.09);
+  --border-active: rgba(242, 139, 84, 0.45);
+  --ink-primary: #f2f0ea;
+  --ink-muted: #8b8982;
+  --accent: #f28b54;
+  --success: #34d399;
+  --danger: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.nx-shell {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 32px 28px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* Header */
+.nx-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.nx-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nx-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.nx-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.nx-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+/* Stepper for Onboarding */
+.nx-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nx-step-pill {
+  height: 6px;
+  width: 28px;
+  border-radius: 999px;
+  background: rgba(242, 240, 234, 0.12);
+  transition: background 180ms ease, width 180ms ease;
+}
+
+.nx-step-pill.is-active {
+  width: 44px;
+  background: var(--accent);
+}
+
+.nx-step-pill.is-done {
+  background: rgba(242, 139, 84, 0.45);
+}
+
+/* Section Card (single-level surface, never nested boxes) */
+.nx-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.nx-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nx-card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.nx-card-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+/* Rows */
+.nx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.nx-row:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.nx-row-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.nx-row-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+/* Buttons */
+.nx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.nx-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: rgba(242, 240, 234, 0.2);
+}
+
+.nx-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nx-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0e0e0d;
+  font-weight: 600;
+}
+
+.nx-btn.is-primary:hover {
+  filter: brightness(1.06);
+  background: var(--accent);
+}
+
+.nx-btn.is-ghost {
+  border-color: transparent;
+  color: var(--ink-muted);
+  padding: 0 10px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.nx-btn.is-ghost:hover {
+  color: var(--ink-primary);
+  background: rgba(242, 240, 234, 0.06);
+}
+
+/* Badges */
+.nx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.nx-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ink-muted);
+}
+
+.nx-status-dot.is-ok {
+  background: var(--success);
+}
+
+/* Microphone List + Live Audio Meter */
+.nx-mic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nx-mic-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.nx-mic-item:hover {
+  background: var(--bg-surface-hover);
+}
+
+.nx-mic-item.is-selected {
+  border-color: var(--border-active);
+  background: rgba(242, 139, 84, 0.08);
+}
+
+.nx-mic-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-mic-tag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.nx-meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nx-meter-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(242, 240, 234, 0.08);
+  overflow: hidden;
+}
+
+.nx-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 60ms linear;
+}
+
+.nx-meter-label {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* Segmented controls */
+.nx-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+
+.nx-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.nx-seg-btn:hover {
+  color: var(--ink-primary);
+}
+
+.nx-seg-btn.is-selected {
+  background: var(--bg-surface-hover);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+/* Inputs */
+.nx-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nx-input {
+  flex: 1;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.nx-input:focus {
+  border-color: var(--border-active);
+}
+
+.nx-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.nx-toggle {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+/* Onboarding Live Sandbox ("Aha Moment") */
+.nx-sandbox {
+  width: 100%;
+  min-height: 112px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.nx-sandbox:focus {
+  border-color: var(--border-active);
+}
+
+.nx-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nx-error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.nx-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.nx-kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
