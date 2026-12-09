@@ -99,6 +99,7 @@ export const nexApi = {
 
   overlayContainsCursor: (rect: { left: number; top: number; right: number; bottom: number }) =>
     invoke<boolean>("overlay_contains_cursor", rect),
+  saveOverlayPosition: (x: number, y: number) => invoke<void>("save_overlay_position", { x, y }),
 
   setOverlayInteractive: (interactive: boolean) =>
     getCurrentWindow().setIgnoreCursorEvents(!interactive).catch(() => {}),

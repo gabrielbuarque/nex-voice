@@ -45,6 +45,8 @@ export function OverlayApp() {
   const soundsRef = useRef(true);
   soundsRef.current = settings?.sounds ?? true;
   const prevPhaseRef = useRef<VoicePhase>("standby");
+  const draggingRef = useRef(false);
+  const dragTimerRef = useRef<number | undefined>(undefined);
 
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
@@ -97,13 +99,13 @@ export function OverlayApp() {
     let inFlight = false;
     let interactive = false;
     const timer = window.setInterval(async () => {
-      if (inFlight) return;
+      if (inFlight || draggingRef.current) return;
       inFlight = true;
       try {
         const element = document.querySelector(".nex-train-card, .nex-hud-container");
         const r = element?.getBoundingClientRect();
         const inside = r ? await nexApi.overlayContainsCursor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }) : false;
-        if (!disposed && inside !== interactive) {
+        if (!disposed && !draggingRef.current && inside !== interactive) {
           await nexApi.setOverlayInteractive(inside);
           interactive = inside;
         }
@@ -118,11 +120,13 @@ export function OverlayApp() {
     let timer: number | undefined;
     const unlisten = getCurrentWindow().onMoved(({ payload }) => {
       window.clearTimeout(timer);
+      window.clearTimeout(dragTimerRef.current);
+      dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
       timer = window.setTimeout(() => {
-        void nexApi.updateSettings({ overlayPosition: [payload.x, payload.y] });
+        void nexApi.saveOverlayPosition(payload.x, payload.y);
       }, 500);
     });
-    return () => { window.clearTimeout(timer); void unlisten.then((fn) => fn()); };
+    return () => { window.clearTimeout(timer); window.clearTimeout(dragTimerRef.current); void unlisten.then((fn) => fn()); };
   }, []);
 
   // Dynamic Island smooth width morphing
@@ -295,7 +299,12 @@ export function OverlayApp() {
         )}
       </div>
       <button type="button" className="nex-drag-handle" aria-label="Arrastar pílula" title="Arrastar pílula" onMouseDown={(event) => {
-        if (event.button === 0) void getCurrentWindow().startDragging();
+        if (event.button === 0) {
+          draggingRef.current = true;
+          window.clearTimeout(dragTimerRef.current);
+          dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
+          void getCurrentWindow().startDragging().catch(() => { draggingRef.current = false; });
+        }
       }} />
       </div>
     </div>

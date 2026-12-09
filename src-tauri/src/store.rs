@@ -133,7 +133,6 @@ pub struct SettingsPatch {
     pub sounds: Option<bool>,
     pub show_standby_pill: Option<bool>,
     pub overlay_style: Option<OverlayStyle>,
-    pub overlay_position: Option<(i32, i32)>,
     pub hotkey: Option<String>,
     pub onboarding_done: Option<bool>,
     pub wake_word_enabled: Option<bool>,
@@ -147,7 +146,6 @@ pub struct SettingsPatch {
 impl NexSettings {
     pub fn apply_patch(&mut self, patch: SettingsPatch) {
         if let Some(v) = patch.overlay_style { self.overlay_style = v; }
-        if let Some(v) = patch.overlay_position { self.overlay_position = Some(v); }
         if let Some(v) = patch.smart_format_enabled { self.smart_format_enabled = v; }
         if let Some(v) = patch.writing_style { self.writing_style = v.chars().take(6000).collect(); }
         if let Some(entries) = patch.dictionary {

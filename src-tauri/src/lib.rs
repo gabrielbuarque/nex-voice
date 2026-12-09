@@ -1229,6 +1229,13 @@ fn overlay_contains_cursor(app: AppHandle, left: f64, top: f64, right: f64, bott
 }
 
 #[tauri::command]
+fn save_overlay_position(state: State<'_, AppState>, x: i32, y: i32) -> Result<(), String> {
+    let mut settings = state.settings.lock().map_err(|_| "Lock error".to_string())?;
+    settings.overlay_position = Some((x, y));
+    save_settings(&settings)
+}
+
+#[tauri::command]
 fn cancel_listening(app: AppHandle, state: State<'_, AppState>) {
     if let Ok(mut sess) = state.session.lock() {
         if let Some(active) = sess.take() {
@@ -1493,6 +1500,7 @@ pub fn run() {
             cancel_wake_training,
             clear_wake_profile,
             overlay_contains_cursor,
+            save_overlay_position,
             cancel_listening,
             retry_last,
             open_settings,
