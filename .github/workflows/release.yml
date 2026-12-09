@@ -80,7 +80,16 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Nex Voice ${{ github.ref_name }}"
-          releaseBody: "Native Rust + Tauri v2 installers for Windows (.exe/.msi) and macOS (Apple Silicon & Intel .dmg)."
+          releaseBody: |
+            Native Rust + Tauri v2 installers for Windows (`.exe`/`.msi`) and macOS (Apple Silicon & Intel `.dmg`).
+
+            ### macOS Installation Note
+            Until Apple Developer ID notarization is enabled, macOS may show `"Nex Voice.app" is damaged and can't be opened` due to the browser quarantine flag. After dragging **Nex Voice** into `/Applications`, run once in Terminal:
+            ```bash
+            xattr -cr "/Applications/Nex Voice.app"
+            ```
+
+            See [CHANGELOG.md](https://github.com/gabrielbuarque/nex-voice/blob/main/CHANGELOG.md) for full release notes.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
