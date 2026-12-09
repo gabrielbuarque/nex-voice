@@ -708,8 +708,9 @@ async fn finish_listening(app: AppHandle) {
 
             let expected = active.expected_window.clone();
             let clean_paste = clean.clone();
+            let paste_app = app.clone();
             let paste_res = tokio::task::spawn_blocking(move || {
-                paste_text_safely(&clean_paste, mode, expected.as_deref())
+                paste_text_safely(&paste_app, &clean_paste, mode, expected.as_deref())
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -1295,7 +1296,8 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
             let txt = dictionary::apply(&polished, &settings.dictionary);
             let mode = settings.paste_mode;
             let txt_c = txt.clone();
-            let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&txt_c, mode, expected_window.as_deref()))
+            let paste_app = app.clone();
+            let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&paste_app, &txt_c, mode, expected_window.as_deref()))
                 .await.unwrap_or_else(|e| Err(e.to_string()));
             if let Err(err) = paste_result {
                 emit_ui(&app, VoiceUiEvent { phase: "error".into(), status: err, preview: String::new(), countdown: 0.0, latency_ms: None, engine: None, can_retry: false });
