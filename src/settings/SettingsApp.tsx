@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { appendHistory, formatEntryTime, loadHistory, type DictationEntry } from "../lib/history";
 import { JarvisCore, type VoicePhase } from "../lib/jarvis-core";
 import {
   nexApi,
@@ -25,25 +26,63 @@ const DELAY_PRESETS = [
 ] as const;
 
 const ENGINE_NAMES: Record<string, string> = {
-  "chatgpt-realtime": "ChatGPT Realtime",
-  groq: "Groq Whisper Turbo",
-  openai: "OpenAI API",
-  none: "Não conectado",
+  "chatgpt-realtime": "ChatGPT",
+  groq: "Groq",
+  openai: "OpenAI",
+  none: "Desconectado",
 };
 
 const METER_BARS = 20;
 
-type TabId = "mic" | "voice" | "engines" | "dictionary" | "writing";
+type TabId = "home" | "mic" | "voice" | "dictionary" | "engines";
 
 function NavIcon({ kind }: { kind: TabId }) {
   const paths = {
-    writing: <><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4M12 20h8" /></>,
-    dictionary: <><path d="M4 5a2 2 0 0 1 2-2h13v17H6a2 2 0 0 1-2-2V5ZM4 17a2 2 0 0 1 2-2h13M8 7h7M8 10h7" /></>,
-    mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></>,
-    voice: <><path d="M3 10v4M7 7v10M12 4v16M17 7v10M21 10v4" /></>,
-    engines: <><rect x="4" y="5" width="16" height="14" rx="3" /><path d="M8 9h8M8 13h5M8 16h3" /></>,
+    home: (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </>
+    ),
+    mic: (
+      <>
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" />
+      </>
+    ),
+    voice: (
+      <>
+        <path d="M3 10v4M7 7v10M12 4v16M17 7v10M21 10v4" />
+      </>
+    ),
+    dictionary: (
+      <>
+        <path d="M4 5a2 2 0 0 1 2-2h13v17H6a2 2 0 0 1-2-2V5ZM4 17a2 2 0 0 1 2-2h13M8 7h7M8 10h7" />
+      </>
+    ),
+    engines: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+      </>
+    ),
   };
-  return <svg className="el-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[kind]}</svg>;
+  return (
+    <svg
+      className="nx-nav-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[kind]}
+    </svg>
+  );
 }
 
 function Switch({
@@ -61,7 +100,7 @@ function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      className={"el-switch" + (checked ? " is-on" : "")}
+      className={"nx-switch" + (checked ? " is-on" : "")}
       onClick={() => onChange(!checked)}
     />
   );
@@ -77,8 +116,8 @@ function BrandMark({
   levelRef: MutableRefObject<number>;
 }) {
   return (
-    <span className="el-mark">
-      <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={26} />
+    <span className="nx-brand">
+      <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={20} />
       Nex Voice
     </span>
   );
@@ -92,16 +131,20 @@ export function SettingsApp() {
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("standby");
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
+
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
-  const [tab, setTab] = useState<TabId>("mic");
-  const [writingStyle, setWritingStyle] = useState("");
-  const [writingError, setWritingError] = useState("");
-  const [writingSaved, setWritingSaved] = useState(false);
-  const [writingBusy, setWritingBusy] = useState(false);
+  const [tab, setTab] = useState<TabId>("home");
+  const [history, setHistory] = useState<DictationEntry[]>(() => loadHistory());
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [dictOpen, setDictOpen] = useState(false);
+  const [dictQuery, setDictQuery] = useState("");
   const [dictFrom, setDictFrom] = useState("");
   const [dictTo, setDictTo] = useState("");
   const [dictError, setDictError] = useState("");
   const [dictBusy, setDictBusy] = useState(false);
+
   const [training, setTraining] = useState<TrainingEvent | null>(null);
   const [groqInput, setGroqInput] = useState("");
   const [openaiInput, setOpenaiInput] = useState("");
@@ -137,6 +180,7 @@ export function SettingsApp() {
       nexApi.onTraining(setTraining),
       nexApi.onDelivered((payload) => {
         setLastTrial({ latencyMs: payload.latencyMs, engine: payload.engine });
+        setHistory((prev) => appendHistory(prev, payload));
       }),
     ];
     return () => {
@@ -145,17 +189,40 @@ export function SettingsApp() {
     };
   }, []);
 
+  const filteredHistory = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter((item) => item.text.toLowerCase().includes(q));
+  }, [history, historyQuery]);
+
+  const avgLatency = useMemo(() => {
+    if (history.length === 0) return null;
+    const sum = history.reduce((acc, item) => acc + item.latencyMs, 0);
+    return Math.round(sum / history.length);
+  }, [history]);
+
+  const todayCount = useMemo(() => {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const cutoff = startOfDay.getTime();
+    return history.filter((item) => item.createdAt >= cutoff).length;
+  }, [history]);
+
   if (!settings || !status) {
     return (
-      <div className="el-onboard-wrap">
-        <p className="el-note">Carregando Nex Voice…</p>
+      <div className="nx-onboard-wrap">
+        <div className="nx-onboard-frame" style={{ alignItems: "center", justifyContent: "center" }}>
+          <span className="nx-meta">Carregando...</span>
+        </div>
       </div>
     );
   }
 
   const isMac = status.platform === "macos";
-  const hotkeyLabel = isMac ? settings.hotkey.replace("Alt", "⌥") : settings.hotkey;
+  const hotkeyLabel = isMac ? settings.hotkey.replace("Alt", "⌥") : settings.hotkey.replace("Space", "Espaço");
   const litBars = Math.round(level * METER_BARS);
+  const activeMicLabel = settings.micName || "Padrão do sistema";
+  const isListening = voicePhase === "listening";
 
   const patch = (next: Partial<NexSettings>) => {
     if (next.micName !== undefined) setMicError("");
@@ -199,53 +266,62 @@ export function SettingsApp() {
     setOpenaiInput("");
   };
 
-  const renderMicSection = () => (
+  const handleCopy = (entry: DictationEntry) => {
+    void navigator.clipboard?.writeText(entry.text);
+    setCopiedId(entry.id);
+    window.setTimeout(() => setCopiedId((curr) => (curr === entry.id ? null : curr)), 1200);
+  };
+
+  const renderMicControls = () => (
     <>
-      <div className="el-meter">
-        <span className="el-meter-label">Entrada ao vivo</span>
-        <div className="el-meter-bars" aria-hidden="true">
+      <div className="nx-meter">
+        <span className="nx-meta" style={{ minWidth: 96, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {activeMicLabel}
+        </span>
+        <div className="nx-meter-bars" aria-hidden="true">
           {Array.from({ length: METER_BARS }, (_, i) => (
-            <span key={i} className={"el-meter-bar" + (i < litBars ? " is-lit" : "")} />
+            <span key={i} className={"nx-meter-bar" + (i < litBars ? " is-lit" : "")} />
           ))}
         </div>
-        <button type="button" className="el-link-btn" onClick={refreshMics}>
-          Atualizar
-        </button>
       </div>
 
-      <div className="el-mic-list">
+      <div className="nx-list">
         <button
           type="button"
-          className={"el-mic-row" + (settings.micName === "" ? " is-selected" : "")}
+          className={"nx-mic-row" + (settings.micName === "" ? " is-selected" : "")}
           onClick={() => patch({ micName: "" })}
         >
-          <span className="el-mic-name">Padrão do sistema</span>
-          {settings.micName === "" && <span className="el-mic-badge">Em uso</span>}
+          <span className="nx-mic-name">Padrão do sistema</span>
+          {settings.micName === "" && (
+            <span className="nx-active-tag">
+              <span className="nx-dot is-accent" /> Ativo
+            </span>
+          )}
         </button>
 
         {mics.map((mic) => (
           <button
             key={mic.name}
             type="button"
-            className={"el-mic-row" + (settings.micName === mic.name ? " is-selected" : "")}
+            className={"nx-mic-row" + (settings.micName === mic.name ? " is-selected" : "")}
             onClick={() => patch({ micName: mic.name })}
           >
-            <span className="el-mic-name">{mic.name}</span>
-            {settings.micName === mic.name && <span className="el-mic-badge">Em uso</span>}
+            <span className="nx-mic-name">{mic.name}</span>
+            {settings.micName === mic.name && (
+              <span className="nx-active-tag">
+                <span className="nx-dot is-accent" /> Ativo
+              </span>
+            )}
           </button>
         ))}
       </div>
 
-      {micError && <p className="el-error">{micError}</p>}
-
-      <p className="el-note">
-        A lista atualiza sozinha ao conectar um fone. Se o microfone Bluetooth não aparecer, verifique no Som do Windows se o perfil Hands-Free do fone está conectado/habilitado.
-      </p>
+      {micError && <p className="nx-error">{micError}</p>}
     </>
   );
 
   // =========================================================================
-  // 4-Step ElevenLabs Editorial Onboarding
+  // 4-Step Matte Obsidian Onboarding (Opens straight into live test)
   // =========================================================================
   if (!settings.onboardingDone) {
     const hasEngine = status.activeEngine !== "none";
@@ -253,22 +329,29 @@ export function SettingsApp() {
     const isTraining = Boolean(training?.active);
 
     return (
-      <div className="el-onboard-wrap">
-        <div className="el-onboard-card">
-          <div className="el-onboard-aurora" aria-hidden="true"><div className="el-aurora-core"><JarvisCore phase={isTraining ? "listening" : voicePhase} binsRef={binsRef} levelRef={levelRef} size={64} /></div></div>
-          <div className="el-onboard-top">
-            <BrandMark
-              phase={isTraining ? "listening" : voicePhase}
-              binsRef={binsRef}
-              levelRef={levelRef}
-            />
-            <div className="el-step-dots" aria-label={`Passo ${step + 1} de 4`}>
+      <div className="nx-onboard-wrap">
+        <section className="nx-onboard-frame">
+          {step === 0 && <div className="nx-subtle-edge" aria-hidden="true" />}
+
+          <div className="nx-onboard-top nx-z">
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <BrandMark phase={isTraining ? "listening" : voicePhase} binsRef={binsRef} levelRef={levelRef} />
+              {step === 0 && (
+                <div className="nx-engine-chip">
+                  <span className={"nx-dot" + (hasEngine ? " is-ok" : "")} />
+                  <span>{ENGINE_NAMES[status.activeEngine]}</span>
+                  <button type="button" onClick={() => setStep(3)}>
+                    {hasEngine ? "Trocar" : "Conectar"}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="nx-step-track" aria-label={`Passo ${step + 1} de 4`}>
               {[0, 1, 2, 3].map((i) => (
                 <span
                   key={i}
-                  className={
-                    "el-step-dot" + (i === step ? " is-active" : i < step ? " is-done" : "")
-                  }
+                  className={"nx-step-seg" + (i === step ? " is-active" : i < step ? " is-done" : "")}
                 />
               ))}
             </div>
@@ -276,107 +359,106 @@ export function SettingsApp() {
 
           {step === 0 && (
             <>
-              <div>
-                <h1 className="el-display">Sua voz, em qualquer app.</h1>
-                <p className="el-lead">
-                  Escolha como deseja transcrever sua voz para começar. Você pode alterar isso depois.
-                </p>
-              </div>
-
-              <div className="el-card">
-                <div className="el-row">
-                  <div>
-                    <div className="el-row-title">ChatGPT Realtime</div>
-                    <div className="el-row-hint">
-                      {status.chatgpt.connected
-                        ? status.chatgpt.source === "codex-cli"
-                          ? "Detectado automaticamente via login do Codex."
-                          : "Conectado à sua conta ChatGPT."
-                        : "Conecte sua conta pelo navegador."}
-                    </div>
-                  </div>
-                  {status.chatgpt.connected ? (
-                    <span className="el-pill-ok">
-                      <span className="el-dot is-ok" />
-                      Conectado
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="el-btn is-primary is-sm"
-                      disabled={authBusy}
-                      onClick={() => void handleChatGptLogin()}
-                    >
-                      {authBusy ? "Aguardando…" : "Entrar com ChatGPT"}
-                    </button>
-                  )}
-                </div>
-
-                {authError && <p className="el-error">{authError}</p>}
-
-                <div className="el-row">
-                  <div style={{ flex: 1 }}>
-                    <div className="el-row-title">Groq Whisper Turbo</div>
-                    <div className="el-row-hint">
-                      {status.hasGroqKey
-                        ? "Chave Groq salva no cofre do sistema."
-                        : "Use uma chave da Groq para conectar."}
-                    </div>
-                    {!status.hasGroqKey && (
-                      <div className="el-input-row" style={{ marginTop: 10 }}>
-                        <input
-                          type="password"
-                          className="el-input"
-                          placeholder="gsk_…"
-                          value={groqInput}
-                          onChange={(e) => setGroqInput(e.target.value)}
-                        />
-                        <button type="button" className="el-btn is-sm" onClick={() => void handleSaveGroq()}>
-                          Salvar
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="el-footer">
-                <span className="el-note">
-                  Motor ativo: <strong>{ENGINE_NAMES[status.activeEngine]}</strong>
-                </span>
+              <div className="nx-hero-center nx-z">
                 <button
                   type="button"
-                  className="el-btn is-primary"
-                  disabled={!hasEngine}
-                  onClick={() => setStep(1)}
+                  className={"nx-core-btn" + (isListening ? " is-listening" : "")}
+                  onClick={() => {
+                    sandboxRef.current?.focus();
+                    void nexApi.toggleListening();
+                  }}
+                  aria-label="Testar voz"
                 >
-                  Continuar →
+                  <JarvisCore
+                    phase={isListening ? "listening" : "listening"}
+                    binsRef={binsRef}
+                    levelRef={levelRef}
+                    size={90}
+                  />
                 </button>
+
+                <div>
+                  <h1 className="nx-display">Fale agora.</h1>
+                  <p className="nx-meta" style={{ margin: "6px 0 0" }}>
+                    <span className="nx-kbd">{hotkeyLabel}</span> ou clique abaixo
+                  </p>
+                </div>
+
+                <div className={"nx-dict-box" + (isListening ? " is-listening" : "")}>
+                  <textarea
+                    ref={sandboxRef}
+                    className="nx-sandbox"
+                    placeholder={hasEngine ? "Comece a falar..." : "Conecte ChatGPT ou Groq para testar..."}
+                    value={sandboxText}
+                    onChange={(e) => setSandboxText(e.target.value)}
+                  />
+                  <div className="nx-dict-foot">
+                    <span className="nx-mono" style={{ color: lastTrial ? "var(--ok)" : "var(--ink-faint)" }}>
+                      {isListening
+                        ? "Ouvindo..."
+                        : lastTrial
+                          ? `${lastTrial.latencyMs}ms · ${ENGINE_NAMES[lastTrial.engine] ?? lastTrial.engine}`
+                          : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="nx-btn is-primary is-sm"
+                      disabled={!hasEngine}
+                      onClick={() => {
+                        sandboxRef.current?.focus();
+                        void nexApi.toggleListening();
+                      }}
+                    >
+                      {isListening ? "Parar" : "Testar voz"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="nx-onboard-foot nx-z">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }} className="nx-meta">
+                  <span className="nx-dot is-accent" />
+                  <span>{activeMicLabel}</span>
+                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {hasEngine && (
+                    <button
+                      type="button"
+                      className="nx-btn is-ghost"
+                      onClick={() => {
+                        patch({ onboardingDone: true });
+                        void nexApi.hideSettings();
+                      }}
+                    >
+                      Pular
+                    </button>
+                  )}
+                  <button type="button" className="nx-btn is-primary" onClick={() => setStep(1)}>
+                    Continuar →
+                  </button>
+                </div>
               </div>
             </>
           )}
 
           {step === 1 && (
             <>
-              <div>
-                <h1 className="el-display">Escolha seu microfone.</h1>
-                <p className="el-lead">
-                  Fale normalmente e confirme a barra reagindo em tempo real.
-                </p>
+              <div className="nx-step-center nx-z">
+                <div className="nx-page-head">
+                  <h1 className="nx-heading">Microfone</h1>
+                  <button type="button" className="nx-btn is-sm" onClick={refreshMics}>
+                    Atualizar
+                  </button>
+                </div>
+                {renderMicControls()}
               </div>
 
-              {renderMicSection()}
-
-              <div className="el-footer">
-                <button type="button" className="el-btn" onClick={() => setStep(0)}>
+              <div className="nx-onboard-foot nx-z">
+                <button type="button" className="nx-btn" onClick={() => setStep(0)}>
                   ← Voltar
                 </button>
-                <button
-                  type="button"
-                  className="el-btn is-primary"
-                  onClick={() => setStep(2)}
-                >
-                  Ensinar “Oi Nex” →
+                <button type="button" className="nx-btn is-primary" onClick={() => setStep(2)}>
+                  Continuar →
                 </button>
               </div>
             </>
@@ -384,99 +466,90 @@ export function SettingsApp() {
 
           {step === 2 && (
             <>
-              <div>
-                <h1 className="el-display">Ensine sua voz ao Nex.</h1>
-                <p className="el-lead">
-                  Fale “Oi Nex” 5 vezes para ativar o modo mãos livres com Voice Match local. O app usa amostras da sua voz para reconhecer o comando.
-                </p>
-              </div>
+              <div className="nx-step-center nx-z" style={{ alignItems: "center" }}>
+                <h1 className="nx-heading">Ensine "Oi Nex"</h1>
 
-              <div className="el-card">
-                <div className="el-row">
+                <div className="nx-train-card">
+                  <span className="nx-mono" style={{ color: voiceTrained && !isTraining ? "var(--ok)" : "var(--ink-muted)" }}>
+                    {isTraining
+                      ? `${Math.min((training?.step ?? 0) + 1, training?.total ?? 5)} / ${training?.total ?? 5}`
+                      : voiceTrained
+                        ? `${settings.wakeProfileSamples} / 5`
+                        : "5 amostras"}
+                  </span>
+
+                  <JarvisCore phase={isTraining ? "listening" : "standby"} binsRef={binsRef} levelRef={levelRef} size={78} />
+
                   <div>
-                    <div className="el-row-title">
-                      {isTraining
-                        ? `Gravando amostra ${Math.min((training?.step ?? 0) + 1, training?.total ?? 5)} de ${training?.total ?? 5}`
-                        : voiceTrained
-                          ? `Voz calibrada (${settings.wakeProfileSamples}/5 amostras)`
-                          : "Treino rápido de 10 segundos"}
+                    <div style={{ fontSize: 16, fontWeight: 500, letterSpacing: "-0.02em" }}>
+                      {isTraining ? 'Diga "Oi Nex"' : voiceTrained ? "Voz calibrada." : 'Diga "Oi Nex" 5 vezes'}
                     </div>
-                    <div className="el-row-hint">
+                    <div className="nx-meta" style={{ marginTop: 3 }}>
                       {isTraining
-                        ? training?.hint || 'Fale "Oi Nex" olhando para o card na base da tela.'
+                        ? training?.hint || "fale no seu tom normal"
                         : voiceTrained
-                          ? 'Tudo pronto! Diga "Oi Nex" em qualquer aplicativo para ditar sem tocar no teclado.'
-                          : "100% offline em Rust. Nenhuma gravação sai do seu computador."}
+                          ? 'Pronto para "Oi Nex"'
+                          : "Processado localmente no seu PC."}
                     </div>
                   </div>
+
+                  <div className="nx-sample-pills" aria-hidden="true">
+                    {[0, 1, 2, 3, 4].map((i) => {
+                      const doneCount = isTraining ? (training?.step ?? 0) : settings.wakeProfileSamples;
+                      return (
+                        <span
+                          key={i}
+                          className={
+                            "nx-sample-pill" +
+                            (i < doneCount ? " is-done" : isTraining && i === doneCount ? " is-current" : "")
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+
                   {isTraining ? (
-                    <button
-                      type="button"
-                      className="el-btn is-sm"
-                      onClick={() => void nexApi.cancelWakeTraining()}
-                    >
+                    <button type="button" className="nx-btn is-sm" onClick={() => void nexApi.cancelWakeTraining()}>
                       Cancelar
                     </button>
                   ) : (
                     <button
                       type="button"
-                      className={voiceTrained ? "el-btn is-sm" : "el-btn is-primary is-sm"}
+                      className={voiceTrained ? "nx-btn is-sm" : "nx-btn is-primary is-sm"}
                       onClick={() => void nexApi.startWakeTraining()}
                     >
-                      {voiceTrained ? "Refazer (5x)" : "Treinar minha voz (5x)"}
+                      {voiceTrained ? "Refazer (5x)" : "Treinar voz"}
                     </button>
                   )}
                 </div>
-
-                {(isTraining || voiceTrained) && (
-                  <div className="el-meter">
-                    <span className="el-meter-label">
-                      {isTraining ? "Ouvindo…" : "Microfone ativo"}
-                    </span>
-                    <div className="el-meter-bars" aria-hidden="true">
-                      {Array.from({ length: METER_BARS }, (_, i) => (
-                        <span key={i} className={"el-meter-bar" + (i < litBars ? " is-lit" : "")} />
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
-              <div className="el-footer">
+              <div className="nx-onboard-foot nx-z">
                 <button
                   type="button"
-                  className="el-btn"
+                  className="nx-btn"
                   onClick={() => {
                     if (isTraining) void nexApi.cancelWakeTraining();
                     setStep(1);
                   }}
                 >
-                  ← Microfone
+                  ← Voltar
                 </button>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   {!voiceTrained && (
                     <button
                       type="button"
-                      className="el-link-btn"
+                      className="nx-btn is-ghost"
                       onClick={() => {
                         if (isTraining) void nexApi.cancelWakeTraining();
                         setStep(3);
-                        setTimeout(() => sandboxRef.current?.focus(), 60);
                       }}
                     >
-                      Pular por enquanto
+                      Pular
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="el-btn is-primary"
-                    disabled={isTraining}
-                    onClick={() => {
-                      setStep(3);
-                      setTimeout(() => sandboxRef.current?.focus(), 60);
-                    }}
-                  >
-                    Testar ao vivo →
+                  <button type="button" className="nx-btn is-primary" disabled={isTraining} onClick={() => setStep(3)}>
+                    Continuar →
                   </button>
                 </div>
               </div>
@@ -485,520 +558,636 @@ export function SettingsApp() {
 
           {step === 3 && (
             <>
-              <div>
-                <h1 className="el-display">Experimente agora.</h1>
-                <p className="el-lead">
-                  {voiceTrained ? (
-                    <>
-                      Clique no campo abaixo, diga <strong>“Oi Nex”</strong> (ou aperte{" "}
-                      <span className="el-kbd">{hotkeyLabel}</span>) e fale qualquer frase.
-                    </>
-                  ) : (
-                    <>
-                      Clique no campo abaixo, aperte <span className="el-kbd">{hotkeyLabel}</span> (ou clique na pílula na base da tela) e fale qualquer frase.
-                    </>
-                  )}
-                </p>
+              <div className="nx-step-center nx-z">
+                <h1 className="nx-heading">Pronto para usar</h1>
+
+                <div className="nx-list">
+                  <div className="nx-row">
+                    <span className="nx-row-title">ChatGPT</span>
+                    {status.chatgpt.connected ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--ok)" }}>
+                        <span className="nx-dot is-ok" /> Conectado
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="nx-btn is-primary is-sm"
+                        disabled={authBusy}
+                        onClick={() => void handleChatGptLogin()}
+                      >
+                        {authBusy ? "Conectando..." : "Entrar"}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="nx-row">
+                    <span className="nx-row-title">Groq {status.hasGroqKey ? "(salva)" : ""}</span>
+                    <div className="nx-key-row">
+                      <input
+                        type="password"
+                        className="nx-input"
+                        placeholder={status.hasGroqKey ? "••••••••" : "gsk_..."}
+                        value={groqInput}
+                        onChange={(e) => setGroqInput(e.target.value)}
+                      />
+                      <button type="button" className="nx-btn is-sm" onClick={() => void handleSaveGroq()}>
+                        Salvar
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="nx-row">
+                    <span className="nx-row-title">Idioma</span>
+                    <select
+                      className="nx-select"
+                      value={settings.language}
+                      onChange={(e) => patch({ language: e.target.value as "pt" | "en" | "auto" })}
+                    >
+                      <option value="pt">Português</option>
+                      <option value="en">English</option>
+                      <option value="auto">Automático</option>
+                    </select>
+                  </div>
+                </div>
+
+                {authError && <p className="nx-error">{authError}</p>}
+
+                <div className="nx-summary-strip">
+                  <div className="nx-summary-cell">
+                    <span className="nx-meta">Atalho</span>
+                    <span className="nx-row-title"><span className="nx-kbd">{hotkeyLabel}</span></span>
+                  </div>
+                  <div className="nx-summary-cell">
+                    <span className="nx-meta">Mãos livres</span>
+                    <span className="nx-row-title">{voiceTrained ? `"Oi Nex" · ${settings.wakeProfileSamples}/5` : "Desativado"}</span>
+                  </div>
+                  <div className="nx-summary-cell">
+                    <span className="nx-meta">Microfone</span>
+                    <span className="nx-row-title" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {activeMicLabel}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              <textarea
-                ref={sandboxRef}
-                className="el-sandbox"
-                placeholder={
-                  voiceTrained
-                    ? `Clique aqui, diga "Oi Nex" ou aperte ${hotkeyLabel} e fale algo agora…`
-                    : `Clique aqui, aperte ${hotkeyLabel} e fale algo agora…`
-                }
-                value={sandboxText}
-                onChange={(e) => setSandboxText(e.target.value)}
-              />
-
-              <div className="el-footer">
-                <button type="button" className="el-btn" onClick={() => setStep(2)}>
-                  ← Voz
+              <div className="nx-onboard-foot nx-z">
+                <button type="button" className="nx-btn" onClick={() => setStep(2)}>
+                  ← Voltar
                 </button>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {lastTrial && (
-                    <span className="el-pill-ok">
-                      <span className="el-dot is-ok" />
-                      {lastTrial.latencyMs}ms
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="el-btn is-primary"
-                    onClick={() => {
-                      patch({ onboardingDone: true });
-                      void nexApi.hideSettings();
-                    }}
-                  >
-                    Começar a usar
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="nx-btn is-primary"
+                  disabled={!hasEngine}
+                  onClick={() => {
+                    patch({ onboardingDone: true });
+                    void nexApi.hideSettings();
+                  }}
+                >
+                  Abrir Nex Voice
+                </button>
               </div>
             </>
           )}
-        </div>
+        </section>
       </div>
     );
   }
 
   // =========================================================================
-  // Two-Column ElevenLabs Studio Hub
+  // Two-Column Matte Obsidian Studio Hub
   // =========================================================================
+  const filteredDict = settings.dictionary.filter((entry) => {
+    const q = dictQuery.trim().toLowerCase();
+    if (!q) return true;
+    return entry.from.toLowerCase().includes(q) || entry.to.toLowerCase().includes(q);
+  });
+
   return (
-    <div className="el-hub">
-      <aside className="el-sidebar">
+    <div className="nx-hub">
+      <aside className="nx-sidebar">
         <div>
-          <BrandMark
-            phase={training?.active ? "listening" : voicePhase}
-            binsRef={binsRef}
-            levelRef={levelRef}
-          />
-          <nav className="el-nav" aria-label="Navegação">
-            <button
-              type="button"
-              className={"el-nav-btn" + (tab === "mic" ? " is-active" : "")}
-              onClick={() => setTab("mic")}
-            >
-              <NavIcon kind="mic" /> Microfone
-            </button>
-            <button
-              type="button"
-              className={"el-nav-btn" + (tab === "voice" ? " is-active" : "")}
-              onClick={() => setTab("voice")}
-            >
-              <NavIcon kind="voice" /> Fluxo de voz
-            </button>
-            <button type="button" className={"el-nav-btn" + (tab === "writing" ? " is-active" : "")} onClick={() => { setWritingStyle(settings.writingStyle); setWritingError(""); setWritingSaved(false); setTab("writing"); }}>
-              <NavIcon kind="writing" /> Escrita inteligente
-            </button>
-            <button type="button" className={"el-nav-btn" + (tab === "dictionary" ? " is-active" : "")} onClick={() => setTab("dictionary")}>
-              <NavIcon kind="dictionary" /> Dicionário
-            </button>
-            <button
-              type="button"
-              className={"el-nav-btn" + (tab === "engines" ? " is-active" : "")}
-              onClick={() => setTab("engines")}
-            >
-              <NavIcon kind="engines" /> Motores e conta
-            </button>
+          <div className="nx-sidebar-brand">
+            <BrandMark phase={training?.active ? "listening" : voicePhase} binsRef={binsRef} levelRef={levelRef} />
+          </div>
+
+          <nav className="nx-nav" aria-label="Navegação">
+            {(
+              [
+                ["home", "Início"],
+                ["mic", "Microfone"],
+                ["voice", "Fluxo de voz"],
+                ["dictionary", "Dicionário"],
+                ["engines", "Motores"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={"nx-nav-btn" + (tab === id ? " is-active" : "")}
+                onClick={() => setTab(id)}
+              >
+                <NavIcon kind={id} />
+                {label}
+              </button>
+            ))}
           </nav>
         </div>
 
-        <div className="el-sidebar-foot">
-          <div className="el-status-chip">
-            <span className={"el-dot" + (status.activeEngine !== "none" ? " is-ok" : "")} />
-            <span>{ENGINE_NAMES[status.activeEngine]}</span>
-          </div>
-          <div className="el-status-chip">
-            <span
-              className={
-                "el-dot" +
-                (settings.wakeWordEnabled && settings.wakeProfileSamples > 0 ? " is-voice" : "")
-              }
-            />
-            <span>
-              {settings.wakeWordEnabled && settings.wakeProfileSamples > 0
-                ? '“Oi Nex” mãos livres'
-                : "Mãos livres (não treinado)"}
-            </span>
-          </div>
-          <div className="el-status-chip">
-            <span className="el-kbd">{hotkeyLabel}</span>
-            <span>Falar agora</span>
-          </div>
+        <div className="nx-sidebar-foot">
           <button
             type="button"
-            className="el-link-btn"
+            className="nx-nav-btn"
+            style={{ color: "var(--ink-muted)" }}
             onClick={() => {
               setStep(0);
               patch({ onboardingDone: false });
             }}
           >
-            Refazer onboarding →
+            Refazer onboarding
           </button>
         </div>
       </aside>
 
-      <main className="el-main">
-        {tab === "mic" && (
-          <>
-            <div>
-              <h1 className="el-page-title">Microfone</h1>
-              <p className="el-page-sub">
-                Escolha o microfone e acompanhe o nível de entrada.
-              </p>
+      <main className="nx-pane">
+        {tab === "home" && (
+          <div className="nx-pane-inner is-wide">
+            <div className="nx-page-head">
+              <h1 className="nx-heading">Início</h1>
             </div>
-            <div className="el-card">{renderMicSection()}</div>
-          </>
+
+            <div className="nx-home-grid">
+              <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+                <div className={"nx-hotkey-banner" + (isListening ? " is-live" : "")}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
+                    <JarvisCore phase={voicePhase} binsRef={binsRef} levelRef={levelRef} size={28} />
+                    <span style={{ fontSize: 13.5, fontWeight: 500, letterSpacing: "-0.015em" }}>
+                      {isListening ? (
+                        "Ouvindo..."
+                      ) : (
+                        <>
+                          Segure <span className="nx-kbd">{hotkeyLabel}</span> ou diga "Oi Nex"
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="nx-btn is-sm"
+                    onClick={() => void nexApi.toggleListening()}
+                  >
+                    {isListening ? "Parar" : "Testar"}
+                  </button>
+                </div>
+
+                <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <span className="nx-section-label">Recentes</span>
+                    <input
+                      type="search"
+                      className="nx-input"
+                      style={{ height: 26, width: 164, fontSize: 12 }}
+                      placeholder="Buscar"
+                      value={historyQuery}
+                      onChange={(e) => setHistoryQuery(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="nx-list">
+                    {filteredHistory.length === 0 ? (
+                      <div className="nx-row">
+                        <span className="nx-meta">
+                          {history.length === 0 ? "Seus ditados aparecem aqui." : "Nenhum resultado."}
+                        </span>
+                      </div>
+                    ) : (
+                      filteredHistory.map((item) => (
+                        <article className="nx-dict-row" key={item.id}>
+                          <span className="nx-dict-time">{formatEntryTime(item.createdAt)}</span>
+                          <p className="nx-dict-text">{item.text}</p>
+                          <button
+                            type="button"
+                            className="nx-copy-btn"
+                            style={copiedId === item.id ? { color: "var(--ok)" } : undefined}
+                            onClick={() => handleCopy(item)}
+                          >
+                            {copiedId === item.id ? "Copiado" : "Copiar"}
+                          </button>
+                        </article>
+                      ))
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              <aside className="nx-rail">
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="nx-stat-line">
+                    <span className="nx-stat-num">{todayCount}</span>
+                    <span className="nx-meta">hoje</span>
+                  </div>
+                  <div className="nx-stat-line">
+                    <span className="nx-stat-num">{avgLatency !== null ? `${avgLatency}ms` : "—"}</span>
+                    <span className="nx-meta">latência</span>
+                  </div>
+                </div>
+                <div className="nx-rail-div" />
+                <div className="nx-rail-stack">
+                  <div className="nx-rail-item">
+                    <span className={"nx-dot" + (status.activeEngine !== "none" ? " is-ok" : "")} />
+                    <span>{ENGINE_NAMES[status.activeEngine]}</span>
+                  </div>
+                  <div className="nx-rail-item">
+                    <span className="nx-dot is-accent" />
+                    <span>{activeMicLabel}</span>
+                  </div>
+                  <div className="nx-rail-item">
+                    <span
+                      className={
+                        "nx-dot" +
+                        (settings.wakeWordEnabled && settings.wakeProfileSamples > 0 ? " is-accent" : "")
+                      }
+                    />
+                    <span>
+                      {settings.wakeWordEnabled && settings.wakeProfileSamples > 0 ? '"Oi Nex"' : "Sem treino"}
+                    </span>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        )}
+
+        {tab === "mic" && (
+          <div className="nx-pane-inner">
+            <div className="nx-page-head">
+              <h1 className="nx-heading">Microfone</h1>
+              <button type="button" className="nx-btn is-sm" onClick={refreshMics}>
+                Atualizar
+              </button>
+            </div>
+            {renderMicControls()}
+          </div>
         )}
 
         {tab === "voice" && (
-          <>
-            <div>
-              <h1 className="el-page-title">Fluxo de voz</h1>
-              <p className="el-page-sub">
-                Configure o comando mãos livres “Oi Nex”, Voice Match local e o envio nos aplicativos.
-              </p>
-            </div>
-
-            <div className="el-card">
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Escutar “Oi Nex” (mãos livres)</div>
-                  <div className="el-row-hint">
+          <div className="nx-pane-inner">
+            <div className="nx-page-head">
+              <h1 className="nx-heading">Fluxo de voz</h1>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {settings.wakeProfileSamples > 0 && !training?.active && (
+                  <button
+                    type="button"
+                    className="nx-btn is-ghost is-sm"
+                    onClick={() => void nexApi.clearWakeProfile().then(setSettings)}
+                  >
+                    Limpar
+                  </button>
+                )}
+                {training?.active ? (
+                  <button type="button" className="nx-btn is-sm" onClick={() => void nexApi.cancelWakeTraining()}>
+                    Cancelar ({Math.min(training.step + 1, training.total)}/{training.total})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={settings.wakeProfileSamples > 0 ? "nx-btn is-sm" : "nx-btn is-primary is-sm"}
+                    onClick={() => void nexApi.startWakeTraining()}
+                  >
                     {settings.wakeProfileSamples > 0
-                      ? "Ativa a escuta automaticamente quando você fala “Oi Nex”."
-                      : "Treine 5 amostras para ativar o comando de voz."}
-                  </div>
-                </div>
-                <Switch
-                  checked={settings.wakeWordEnabled && settings.wakeProfileSamples > 0}
-                  onChange={(v) => {
-                    if (v && settings.wakeProfileSamples === 0) {
-                      void nexApi.startWakeTraining();
-                    } else {
-                      patch({ wakeWordEnabled: v });
-                    }
-                  }}
-                  label="Escutar Oi Nex mãos livres"
-                />
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Voice Match (só minha voz)</div>
-                  <div className="el-row-hint">
-                    Compara seu timbre vocal para evitar ativações por reuniões ou vídeos.
-                  </div>
-                </div>
-                <Switch
-                  checked={settings.voiceMatchEnabled}
-                  onChange={(v) => patch({ voiceMatchEnabled: v })}
-                  label="Voice Match"
-                />
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Sensibilidade do “Oi Nex”</div>
-                  <div className="el-row-hint">Alta responde mais fácil; baixa reduz falsos positivos.</div>
-                </div>
-                <div className="el-seg">
-                  {SENSITIVITY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={
-                        "el-seg-btn" + (settings.wakeSensitivity === opt.value ? " is-selected" : "")
-                      }
-                      onClick={() => patch({ wakeSensitivity: opt.value })}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">
-                    Perfil vocal ({settings.wakeProfileSamples}/5 amostras)
-                  </div>
-                  <div className="el-row-hint">
-                    {training?.active
-                      ? `Gravando ${Math.min(training.step + 1, training.total)}/${training.total} · ${training.hint}`
-                      : settings.wakeProfileSamples > 0
-                        ? "Calibrado localmente no seu computador."
-                        : "Grave 5 repetições curtas de “Oi Nex” no seu microfone atual."}
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {settings.wakeProfileSamples > 0 && !training?.active && (
-                    <button
-                      type="button"
-                      className="el-link-btn"
-                      onClick={() => void nexApi.clearWakeProfile().then(setSettings)}
-                    >
-                      Limpar
-                    </button>
-                  )}
-                  {training?.active ? (
-                    <button
-                      type="button"
-                      className="el-btn is-sm"
-                      onClick={() => void nexApi.cancelWakeTraining()}
-                    >
-                      Cancelar
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={
-                        settings.wakeProfileSamples > 0
-                          ? "el-btn is-sm"
-                          : "el-btn is-primary is-sm"
-                      }
-                      onClick={() => void nexApi.startWakeTraining()}
-                    >
-                      {settings.wakeProfileSamples > 0 ? "Refazer treino (5x)" : "Treinar minha voz (5x)"}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="el-card">
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Ao terminar de falar</div>
-                  <div className="el-row-hint">Só colar para documentos ou colar + Enter para chats.</div>
-                </div>
-                <div className="el-seg">
-                  <button
-                    type="button"
-                    className={"el-seg-btn" + (settings.pasteMode === "paste" ? " is-selected" : "")}
-                    onClick={() => patch({ pasteMode: "paste" })}
-                  >
-                    Só colar
+                      ? `Refazer treino (${settings.wakeProfileSamples}/5)`
+                      : "Treinar voz (5x)"}
                   </button>
-                  <button
-                    type="button"
-                    className={"el-seg-btn" + (settings.pasteMode === "paste-enter" ? " is-selected" : "")}
-                    onClick={() => patch({ pasteMode: "paste-enter" })}
-                  >
-                    Colar + Enter
-                  </button>
+                )}
+              </div>
+            </div>
+
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="nx-section-label">Mãos livres</span>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <span className="nx-row-title">Escutar "Oi Nex"</span>
+                  <Switch
+                    checked={settings.wakeWordEnabled && settings.wakeProfileSamples > 0}
+                    onChange={(v) => {
+                      if (v && settings.wakeProfileSamples === 0) {
+                        void nexApi.startWakeTraining();
+                      } else {
+                        patch({ wakeWordEnabled: v });
+                      }
+                    }}
+                    label="Escutar Oi Nex"
+                  />
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Voice Match (só minha voz)</span>
+                  <Switch
+                    checked={settings.voiceMatchEnabled}
+                    onChange={(v) => patch({ voiceMatchEnabled: v })}
+                    label="Voice Match"
+                  />
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Sensibilidade</span>
+                  <div className="nx-seg">
+                    {SENSITIVITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={"nx-seg-btn" + (settings.wakeSensitivity === opt.value ? " is-selected" : "")}
+                        onClick={() => patch({ wakeSensitivity: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+            </section>
 
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Silêncio para finalizar</div>
-                  <div className="el-row-hint">A barrinha discreta só aparece após 0,6s.</div>
-                </div>
-                <div className="el-seg">
-                  {DELAY_PRESETS.map((opt) => (
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="nx-section-label">Entrega</span>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <span className="nx-row-title">Ao terminar</span>
+                  <div className="nx-seg">
                     <button
-                      key={opt.value}
                       type="button"
-                      className={"el-seg-btn" + (settings.silenceDelayMs === opt.value ? " is-selected" : "")}
-                      onClick={() => patch({ silenceDelayMs: opt.value })}
+                      className={"nx-seg-btn" + (settings.pasteMode === "paste" ? " is-selected" : "")}
+                      onClick={() => patch({ pasteMode: "paste" })}
                     >
-                      {opt.label}
+                      Só colar
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      className={"nx-seg-btn" + (settings.pasteMode === "paste-enter" ? " is-selected" : "")}
+                      onClick={() => patch({ pasteMode: "paste-enter" })}
+                    >
+                      Colar + Enter
+                    </button>
+                  </div>
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Pausa para enviar</span>
+                  <div className="nx-seg">
+                    {DELAY_PRESETS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={"nx-seg-btn" + (settings.silenceDelayMs === opt.value ? " is-selected" : "")}
+                        onClick={() => patch({ silenceDelayMs: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Pílula em standby</span>
+                  <Switch
+                    checked={settings.showStandbyPill}
+                    onChange={(v) => patch({ showStandbyPill: v })}
+                    label="Pílula em standby"
+                  />
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Sons de confirmação</span>
+                  <Switch
+                    checked={settings.sounds}
+                    onChange={(v) => patch({ sounds: v })}
+                    label="Sons de confirmação"
+                  />
                 </div>
               </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Pílula visível em standby</div>
-                  <div className="el-row-hint">Mantém a pílula discreta na base da tela.</div>
-                </div>
-                <Switch
-                  checked={settings.showStandbyPill}
-                  onChange={(v) => patch({ showStandbyPill: v })}
-                  label="Pílula em standby"
-                />
-              </div>
-
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Sons sutis de confirmação</div>
-                </div>
-                <Switch
-                  checked={settings.sounds}
-                  onChange={(v) => patch({ sounds: v })}
-                  label="Sons de confirmação"
-                />
-              </div>
-            </div>
-          </>
-        )}
-
-        {tab === "writing" && (
-          <>
-            <div><h1 className="el-page-title">Escrita inteligente</h1>
-              <p className="el-page-sub">Transforme sua fala em texto pronto para enviar, mantendo seu jeito de escrever.</p></div>
-            <div className="el-card">
-              <div className="el-row"><div>
-                <div className="el-row-title">Revisar e formatar ditados</div>
-                <div className="el-row-hint">Corrige pontuação e gramática, remove hesitações e organiza listas quando fizer sentido.</div>
-              </div><Switch checked={settings.smartFormatEnabled} label="Revisar e formatar ditados" onChange={(v) => {
-                setWritingError("");
-                void nexApi.updateSettings({ smartFormatEnabled: v }).then(setSettings).catch((err) => setWritingError(String(err)));
-              }} /></div>
-              <p className="el-note">A revisão envia cada transcrição e seus exemplos para {status.hasGroqKey ? "Groq" : status.hasOpenaiKey ? "OpenAI" : "Groq ou OpenAI"} e pode gerar custo. {(!status.hasGroqKey && !status.hasOpenaiKey) ? "Configure uma chave em Motores e conta. " : ""}Se a revisão falhar, o texto original será usado.</p>
-            </div>
-            <form className="el-card el-writing-form" onSubmit={(e) => {
-              e.preventDefault(); setWritingError(""); setWritingSaved(false); setWritingBusy(true);
-              void nexApi.updateSettings({ writingStyle }).then((next) => { setSettings(next); setWritingSaved(true); }).catch((err) => setWritingError(String(err))).finally(() => setWritingBusy(false));
-            }}>
-              <label htmlFor="writing-style" className="el-row-title">Seu jeito de escrever</label>
-              <p className="el-note">Cole exemplos de mensagens que você escreveu ou descreva suas preferências. Por exemplo: como você manda uma mensagem para a equipe, explica uma ideia e organiza uma lista. Você pode ditar e editar o texto aqui.</p>
-              <textarea id="writing-style" className="el-sandbox el-writing-input" maxLength={6000} value={writingStyle} onChange={(e) => { setWritingStyle(e.target.value); setWritingSaved(false); }} placeholder="Ex.: Escrevo de forma direta e informal. Prefiro listas curtas quando há vários pontos..." />
-              <button className="el-btn is-primary" type="submit" disabled={writingBusy}>Salvar exemplos</button>
-              {writingSaved && <p className="el-note" role="status">Exemplos salvos neste computador.</p>}
-            </form>
-            {writingError && <p className="el-error" role="alert">{writingError}</p>}
-          </>
+            </section>
+          </div>
         )}
 
         {tab === "dictionary" && (
-          <>
-            <div><h1 className="el-page-title">Dicionário</h1>
-              <p className="el-page-sub">Ensine ao Nex Voice como corrigir palavras e expressões que ele costuma entender errado. As regras ficam neste computador.</p></div>
-            <form className="el-card el-dict-form" onSubmit={(e) => {
-              e.preventDefault();
-              const from = dictFrom.trim(); const to = dictTo.trim();
-              if (!from || !to) { setDictError("Preencha os dois campos."); return; }
-              if (settings.dictionary.some((entry) => entry.from.toLocaleLowerCase() === from.toLocaleLowerCase())) { setDictError("Essa correção já existe. Remova a regra anterior para alterá-la."); return; }
-              setDictBusy(true); setDictError("");
-              void nexApi.updateSettings({ dictionary: [...settings.dictionary, { from, to }] }).then((next) => { setSettings(next); setDictFrom(""); setDictTo(""); }).catch((err) => setDictError(String(err))).finally(() => setDictBusy(false));
-            }}>
-              <div className="el-dict-fields">
-                <label>Quando reconhecer<input className="el-input" value={dictFrom} onChange={(e) => setDictFrom(e.target.value)} placeholder="Ex.: Next" /></label>
-                <label>Escrever<input className="el-input" value={dictTo} onChange={(e) => setDictTo(e.target.value)} placeholder="Ex.: Nex" /></label>
+          <div className="nx-pane-inner">
+            <div className="nx-page-head">
+              <h1 className="nx-heading">Dicionário</h1>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="search"
+                  className="nx-input"
+                  style={{ height: 28, width: 164, fontSize: 12 }}
+                  placeholder="Buscar"
+                  value={dictQuery}
+                  onChange={(e) => setDictQuery(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="nx-btn is-primary is-sm"
+                  onClick={() => setDictOpen((v) => !v)}
+                >
+                  Adicionar
+                </button>
               </div>
-              <p className="el-note">A correção ignora maiúsculas e minúsculas e respeita palavras completas.</p>
-              {dictError && <p className="el-error" role="alert">{dictError}</p>}
-              <button className="el-btn is-primary" type="submit" disabled={dictBusy}>Adicionar correção</button>
-            </form>
-            <div className="el-card">
-              <div className="el-row-title">Suas correções ({settings.dictionary.length})</div>
-              {settings.dictionary.length === 0 && <p className="el-note">Nenhuma correção adicionada ainda.</p>}
-              {settings.dictionary.map((entry, index) => <div className="el-row" key={`${entry.from}-${index}`}>
-                <div className="el-dict-rule"><span>{entry.from}</span><span aria-hidden="true">→</span><strong>{entry.to}</strong></div>
-                <button type="button" className="el-link-btn" disabled={dictBusy} aria-label={`Remover correção ${entry.from}`} onClick={() => {
-                  setDictBusy(true); setDictError("");
-                  void nexApi.updateSettings({ dictionary: settings.dictionary.filter((_, i) => i !== index) }).then(setSettings).catch((err) => setDictError(String(err))).finally(() => setDictBusy(false));
-                }}>Remover</button>
-              </div>)}
             </div>
-          </>
+
+            {(dictOpen || settings.dictionary.length === 0) && (
+              <form
+                className="nx-add-bar"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const from = dictFrom.trim();
+                  const to = dictTo.trim();
+                  if (!from || !to) {
+                    setDictError("Preencha os dois campos.");
+                    return;
+                  }
+                  if (settings.dictionary.some((entry) => entry.from.toLocaleLowerCase() === from.toLocaleLowerCase())) {
+                    setDictError("Essa regra já existe.");
+                    return;
+                  }
+                  setDictBusy(true);
+                  setDictError("");
+                  void nexApi
+                    .updateSettings({ dictionary: [...settings.dictionary, { from, to }] })
+                    .then((next) => {
+                      setSettings(next);
+                      setDictFrom("");
+                      setDictTo("");
+                    })
+                    .catch((err) => setDictError(String(err)))
+                    .finally(() => setDictBusy(false));
+                }}
+              >
+                <input
+                  className="nx-input"
+                  style={{ flex: 1 }}
+                  value={dictFrom}
+                  onChange={(e) => setDictFrom(e.target.value)}
+                  placeholder="Quando ouvir (ex: Next)"
+                />
+                <span style={{ color: "var(--ink-faint)" }}>→</span>
+                <input
+                  className="nx-input"
+                  style={{ flex: 1 }}
+                  value={dictTo}
+                  onChange={(e) => setDictTo(e.target.value)}
+                  placeholder="Escrever (ex: Nex)"
+                />
+                <button className="nx-btn is-primary is-sm" type="submit" disabled={dictBusy}>
+                  Salvar
+                </button>
+              </form>
+            )}
+
+            {dictError && (
+              <p className="nx-error" role="alert">
+                {dictError}
+              </p>
+            )}
+
+            <div className="nx-list">
+              {filteredDict.length === 0 ? (
+                <div className="nx-row">
+                  <span className="nx-meta">Nenhuma regra adicionada.</span>
+                </div>
+              ) : (
+                filteredDict.map((entry, index) => (
+                  <div className="nx-rule-row" key={`${entry.from}-${index}`}>
+                    <div className="nx-rule-text">
+                      <span>{entry.from}</span>
+                      <span style={{ color: "var(--ink-faint)" }}>→</span>
+                      <span>{entry.to}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="nx-remove-btn"
+                      disabled={dictBusy}
+                      aria-label={`Remover ${entry.from}`}
+                      onClick={() => {
+                        setDictBusy(true);
+                        setDictError("");
+                        void nexApi
+                          .updateSettings({
+                            dictionary: settings.dictionary.filter((item) => item.from !== entry.from),
+                          })
+                          .then(setSettings)
+                          .catch((err) => setDictError(String(err)))
+                          .finally(() => setDictBusy(false));
+                      }}
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         )}
 
         {tab === "engines" && (
-          <>
-            <div>
-              <h1 className="el-page-title">Motores e Conta</h1>
-              <p className="el-page-sub">
-                Credenciais salvas exclusivamente no cofre criptografado do sistema operacional (Keychain / Windows Credential Manager).
-              </p>
+          <div className="nx-pane-inner">
+            <div className="nx-page-head">
+              <h1 className="nx-heading">Motores</h1>
             </div>
 
-            <div className="el-card">
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Motor preferido</div>
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="nx-section-label">Geral</span>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <span className="nx-row-title">Motor preferido</span>
+                  <select
+                    className="nx-select"
+                    value={settings.engine}
+                    onChange={(e) => patch({ engine: e.target.value as EngineOption })}
+                  >
+                    <option value="auto">Automático (ChatGPT → Groq)</option>
+                    <option value="chatgpt-realtime">ChatGPT</option>
+                    <option value="groq">Groq</option>
+                    <option value="openai">OpenAI</option>
+                  </select>
                 </div>
-                <select
-                  className="el-select"
-                  value={settings.engine}
-                  onChange={(e) => patch({ engine: e.target.value as EngineOption })}
-                >
-                  <option value="auto">Automático (ChatGPT → Groq → OpenAI)</option>
-                  <option value="chatgpt-realtime">ChatGPT Realtime</option>
-                  <option value="groq">Groq Whisper Turbo</option>
-                  <option value="openai">OpenAI Platform API</option>
-                </select>
-              </div>
 
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">Idioma principal</div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Idioma</span>
+                  <select
+                    className="nx-select"
+                    value={settings.language}
+                    onChange={(e) => patch({ language: e.target.value as "pt" | "en" | "auto" })}
+                  >
+                    <option value="pt">Português</option>
+                    <option value="en">English</option>
+                    <option value="auto">Automático</option>
+                  </select>
                 </div>
-                <select
-                  className="el-select"
-                  value={settings.language}
-                  onChange={(e) => patch({ language: e.target.value as "pt" | "en" | "auto" })}
-                >
-                  <option value="pt">Português</option>
-                  <option value="en">English</option>
-                  <option value="auto">Automático</option>
-                </select>
               </div>
+            </section>
 
-              <div className="el-row">
-                <div>
-                  <div className="el-row-title">ChatGPT Realtime</div>
-                  <div className="el-row-hint">
-                    {status.chatgpt.connected
-                      ? status.chatgpt.source === "codex-cli"
-                        ? "Ativo via ~/.codex/auth.json"
-                        : "Conectado via login ChatGPT"
-                      : "Desconectado"}
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="nx-section-label">Contas e chaves</span>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span className={"nx-dot" + (status.chatgpt.connected ? " is-ok" : "")} />
+                    <span className="nx-row-title">ChatGPT</span>
                   </div>
+                  {status.chatgpt.connected && status.chatgpt.source === "oauth" ? (
+                    <button
+                      type="button"
+                      className="nx-btn is-sm"
+                      onClick={() =>
+                        void nexApi.logoutChatGpt().then(() => nexApi.getEngineStatus().then(setStatus))
+                      }
+                    >
+                      Desconectar
+                    </button>
+                  ) : !status.chatgpt.connected ? (
+                    <button
+                      type="button"
+                      className="nx-btn is-primary is-sm"
+                      disabled={authBusy}
+                      onClick={() => void handleChatGptLogin()}
+                    >
+                      {authBusy ? "Conectando..." : "Entrar"}
+                    </button>
+                  ) : (
+                    <span className="nx-meta" style={{ color: "var(--ok)" }}>
+                      Conectado
+                    </span>
+                  )}
                 </div>
-                {status.chatgpt.connected && status.chatgpt.source === "oauth" ? (
-                  <button
-                    type="button"
-                    className="el-btn is-sm"
-                    onClick={() =>
-                      void nexApi.logoutChatGpt().then(() => nexApi.getEngineStatus().then(setStatus))
-                    }
-                  >
-                    Sair
-                  </button>
-                ) : !status.chatgpt.connected ? (
-                  <button
-                    type="button"
-                    className="el-btn is-primary is-sm"
-                    disabled={authBusy}
-                    onClick={() => void handleChatGptLogin()}
-                  >
-                    {authBusy ? "Conectando…" : "Entrar com ChatGPT"}
-                  </button>
-                ) : (
-                  <span className="el-pill-ok">
-                    <span className="el-dot is-ok" />
-                    Codex ativo
-                  </span>
-                )}
-              </div>
-              {authError && <p className="el-error">{authError}</p>}
 
-              <div className="el-row">
-                <div style={{ flex: 1 }}>
-                  <div className="el-row-title">Groq API Key {status.hasGroqKey ? "(salva)" : ""}</div>
-                  <div className="el-input-row" style={{ marginTop: 8 }}>
+                <div className="nx-row">
+                  <span className="nx-row-title">Groq {status.hasGroqKey ? "(salva)" : ""}</span>
+                  <div className="nx-key-row">
                     <input
                       type="password"
-                      className="el-input"
-                      placeholder={status.hasGroqKey ? "•••••••• (cole para trocar)" : "gsk_…"}
+                      className="nx-input"
+                      placeholder={status.hasGroqKey ? "••••••••" : "gsk_..."}
                       value={groqInput}
                       onChange={(e) => setGroqInput(e.target.value)}
                     />
-                    <button type="button" className="el-btn is-sm" onClick={() => void handleSaveGroq()}>
+                    <button type="button" className="nx-btn is-sm" onClick={() => void handleSaveGroq()}>
+                      Salvar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="nx-row">
+                  <span className="nx-row-title">OpenAI {status.hasOpenaiKey ? "(salva)" : ""}</span>
+                  <div className="nx-key-row">
+                    <input
+                      type="password"
+                      className="nx-input"
+                      placeholder={status.hasOpenaiKey ? "••••••••" : "sk-..."}
+                      value={openaiInput}
+                      onChange={(e) => setOpenaiInput(e.target.value)}
+                    />
+                    <button type="button" className="nx-btn is-sm" onClick={() => void handleSaveOpenAi()}>
                       Salvar
                     </button>
                   </div>
                 </div>
               </div>
 
-              <div className="el-row">
-                <div style={{ flex: 1 }}>
-                  <div className="el-row-title">
-                    OpenAI API Key {status.hasOpenaiKey ? "(salva)" : "(opcional)"}
-                  </div>
-                  <div className="el-input-row" style={{ marginTop: 8 }}>
-                    <input
-                      type="password"
-                      className="el-input"
-                      placeholder={status.hasOpenaiKey ? "••••••••" : "sk-…"}
-                      value={openaiInput}
-                      onChange={(e) => setOpenaiInput(e.target.value)}
-                    />
-                    <button type="button" className="el-btn is-sm" onClick={() => void handleSaveOpenAi()}>
-                      Salvar
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </>
+              {authError && <p className="nx-error">{authError}</p>}
+              <span className="nx-meta">Chaves guardadas no cofre criptografado do sistema.</span>
+            </section>
+          </div>
         )}
       </main>
     </div>

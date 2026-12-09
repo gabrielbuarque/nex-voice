@@ -154,7 +154,7 @@ export function OverlayApp() {
             </button>
           </div>
 
-          <JarvisCore phase="listening" binsRef={binsRef} levelRef={levelRef} size={76} />
+          <JarvisCore phase="listening" binsRef={binsRef} levelRef={levelRef} size={68} />
 
           <div>
             <p className="nex-train-phrase">Diga {prompt.phrase}</p>
@@ -210,7 +210,7 @@ export function OverlayApp() {
           {phase === "sent" ? (
             <CheckIcon />
           ) : (
-            <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={28} />
+            <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={24} />
           )}
 
           <div className="nex-hud-phase" key={phase}>

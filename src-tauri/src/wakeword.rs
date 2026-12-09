@@ -254,8 +254,8 @@ pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f
     for end_j in end_min..=m {
         let start_j = prev_start[end_j];
         let matched_len = end_j.saturating_sub(start_j);
-        let min_len = ((n as f32) * 0.55) as usize;
-        let max_len = ((n as f32) * 1.75) as usize;
+        let min_len = (((n as f32) * 0.68) as usize).max(12);
+        let max_len = ((n as f32) * 1.55) as usize;
         if matched_len < min_len || matched_len > max_len {
             continue;
         }
@@ -282,29 +282,29 @@ pub fn build_wake_profile(templates: Vec<Vec<[f32; BANDS]>>, updated_at: u64) ->
     }
     let voice_centroid = mean_timbre(&all_frames);
 
-    // Pairwise self-distances to calibrate natural speaking variation
+    // Pairwise self-distances to calibrate natural speaking variation (median resists single outlier)
     let mut pair_dists = Vec::new();
     for i in 0..templates.len() {
         for j in (i + 1)..templates.len() {
             pair_dists.push(full_dtw_distance(&templates[i], &templates[j]));
         }
     }
-    let avg_self = if pair_dists.is_empty() {
-        0.24
+    pair_dists.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median_self = if pair_dists.is_empty() {
+        0.18
     } else {
-        pair_dists.iter().sum::<f32>() / pair_dists.len() as f32
+        pair_dists[pair_dists.len() / 2]
     };
-    let max_self = pair_dists.iter().copied().fold(avg_self, f32::max);
 
-    // Calibrated ceiling: allows slight pace/tone shift while rejecting unrelated phrases
-    let base_dtw_threshold = (max_self * 1.18 + 0.04).clamp(0.18, 0.42);
+    // Tighter calibrated ceiling: allows natural pace shift while rejecting partial/similar words
+    let base_dtw_threshold = (median_self * 1.12 + 0.025).clamp(0.14, 0.28);
 
     // Speaker similarity across individual enrollments
     let min_speaker = templates
         .iter()
         .map(|tpl| cosine_sim(&mean_timbre(tpl), &voice_centroid))
         .fold(1.0f32, f32::min);
-    let speaker_threshold = (min_speaker - 0.16).clamp(0.45, 0.78);
+    let speaker_threshold = (min_speaker - 0.12).clamp(0.55, 0.82);
 
     Some(WakeProfile {
         sample_count: templates.len(),
@@ -329,18 +329,21 @@ pub fn check_wake_match(
         return None;
     }
 
-    let mult = match sensitivity {
-        WakeSensitivity::Low => 0.86,
-        WakeSensitivity::Medium => 1.0,
-        WakeSensitivity::High => 1.16,
+    // Cap legacy saved profiles softly so tuning stays predictable
+    let effective_base = profile.base_dtw_threshold.min(0.32);
+    let (mult, min_lim, max_lim, speaker_adj) = match sensitivity {
+        WakeSensitivity::Low => (0.84, 0.13, 0.27, 0.04),
+        WakeSensitivity::Medium => (0.94, 0.15, 0.31, 0.0),
+        WakeSensitivity::High => (1.08, 0.17, 0.36, -0.04),
     };
-    let dtw_limit = (profile.base_dtw_threshold * mult).clamp(0.14, 0.48);
+    let dtw_limit = (effective_base * mult).clamp(min_lim, max_lim);
 
     let mut best_dist = f32::INFINITY;
     let mut best_start = 0usize;
+    let mut best_tpl_idx = 0usize;
     let mut hits = 0usize;
 
-    for tpl in &profile.templates {
+    for (idx, tpl) in profile.templates.iter().enumerate() {
         let (dist, start) = subsequence_dtw(tpl, stream_frames);
         if dist <= dtw_limit {
             hits += 1;
@@ -348,28 +351,72 @@ pub fn check_wake_match(
         if dist < best_dist {
             best_dist = dist;
             best_start = start;
+            best_tpl_idx = idx;
         }
     }
 
-    // Require strong match against at least 1 template (or 2 if low sensitivity)
-    let min_hits = if sensitivity == WakeSensitivity::Low { 2 } else { 1 };
+    let tpl_count = profile.templates.len();
+    let min_hits = match sensitivity {
+        WakeSensitivity::Low => tpl_count.min(2).max(1),
+        WakeSensitivity::Medium => tpl_count.min(2).max(1),
+        WakeSensitivity::High => 1,
+    };
     if hits < min_hits || best_dist > dtw_limit {
         return None;
     }
 
-    // Verify matched window has real voiced energy above background room/fan noise
+    let matched_frames = &stream_frames[best_start..];
     let matched_rms = &stream_rms[best_start..];
-    let energy_thresh = (noise_floor * 2.1).max(0.012);
+    if matched_frames.len() < 12 {
+        return None;
+    }
+
+    // Verify real voiced energy in both halves so a lone "oi" + silence never fires
+    let energy_thresh = (noise_floor * 2.0).max(0.010);
     let voiced_frames = matched_rms.iter().filter(|&&r| r >= energy_thresh).count();
     if voiced_frames < 6 {
         return None;
     }
 
+    let mid_stream = matched_rms.len() / 2;
+    let first_half_voiced = matched_rms[..mid_stream].iter().filter(|&&r| r >= energy_thresh).count();
+    let second_half_voiced = matched_rms[mid_stream..].iter().filter(|&&r| r >= energy_thresh).count();
+    if first_half_voiced < 2 || second_half_voiced < 2 {
+        return None;
+    }
+
+    // On Low sensitivity, tighten slightly during continuous mid-sentence chatter
+    if sensitivity == WakeSensitivity::Low && best_start >= 6 {
+        let pre = &stream_rms[best_start - 6..best_start];
+        let loud_pre = pre.iter().filter(|&&r| r >= energy_thresh * 1.6).count();
+        if loud_pre >= 5 && best_dist > dtw_limit * 0.88 {
+            return None;
+        }
+    }
+
+    // Endpoint verification: reject when either the start ("Oi") or end ("Nex") is completely unrelated
+    let best_tpl = &profile.templates[best_tpl_idx];
+    let head_tpl = ((best_tpl.len() as f32) * 0.45).round() as usize;
+    let head_str = ((matched_frames.len() as f32) * 0.45).round() as usize;
+    let tail_tpl = best_tpl.len().saturating_sub(head_tpl);
+    let tail_str = matched_frames.len().saturating_sub(head_str);
+    if head_tpl >= 4 && head_str >= 4 && tail_tpl >= 4 && tail_str >= 4 {
+        let d_head = full_dtw_distance(&best_tpl[..head_tpl], &matched_frames[..head_str]);
+        let d_tail = full_dtw_distance(
+            &best_tpl[best_tpl.len() - tail_tpl..],
+            &matched_frames[matched_frames.len() - tail_str..],
+        );
+        let part_limit = dtw_limit * 1.42;
+        if d_head > part_limit || d_tail > part_limit {
+            return None;
+        }
+    }
+
     // Optional Voice Match speaker timbre gate
     if enforce_voice_match {
-        let matched_frames = &stream_frames[best_start..];
         let sim = cosine_sim(&mean_timbre(matched_frames), &profile.voice_centroid);
-        if sim < profile.speaker_threshold {
+        let eff_speaker = (profile.speaker_threshold + speaker_adj).clamp(0.48, 0.82);
+        if sim < eff_speaker {
             return None;
         }
     }
@@ -426,5 +473,18 @@ mod tests {
             ooff += HOP_LEN;
         }
         assert!(check_wake_match(&profile, &oframes, &orms, 0.005, WakeSensitivity::Medium, true).is_none());
+
+        // Partial match ("Oi" followed by a completely different ending) must reject
+        let partial = synth_phrase(&[262.0, 260.0, 2400.0], 160);
+        let mut pframes = Vec::new();
+        let mut prms = Vec::new();
+        let mut poff = 0;
+        while poff + FRAME_LEN <= partial.len() {
+            let (f, r) = extract_frame_features(&partial[poff..poff + FRAME_LEN]).unwrap();
+            pframes.push(f);
+            prms.push(r);
+            poff += HOP_LEN;
+        }
+        assert!(check_wake_match(&profile, &pframes, &prms, 0.005, WakeSensitivity::Low, true).is_none());
     }
 }
