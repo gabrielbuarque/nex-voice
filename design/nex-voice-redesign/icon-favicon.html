@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Ícone do App e Favicon</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .icon-pane {
+      flex: 1;
+      min-height: 0;
+      border-radius: 14px;
+      background: var(--pane-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 28px 34px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      overflow-y: auto;
+    }
+
+    .icon-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .icon-card {
+      border-radius: 14px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      text-align: center;
+    }
+
+    .icon-card.is-picked {
+      border-color: var(--accent-border);
+    }
+
+    .scale-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #0b0b0d;
+      border: 1px solid var(--border-subtle);
+      width: 100%;
+    }
+
+    .scale-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .context-strip {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 16px;
+    }
+
+    .ctx-card {
+      border-radius: 12px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Browser tab mockup */
+    .browser-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      padding: 8px 10px 0;
+      border-radius: 10px;
+      background: #0c0c0e;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .browser-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px 8px 0 0;
+      background: #1c1c20;
+      font-size: 12px;
+      color: var(--ink-primary);
+    }
+
+    .browser-tab.is-idle {
+      background: transparent;
+      color: var(--ink-muted);
+    }
+
+    /* Dock / Taskbar mockup */
+    .dock-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: rgba(12, 12, 14, 0.9);
+      border: 1px solid var(--border-subtle);
+      align-self: flex-start;
+    }
+
+    .dock-placeholder {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: #222226;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="icon-favicon-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <a href="hub-home-obsidian.html" class="btn btn-ghost btn-sm">← Voltar ao Hub</a>
+      </div>
+      <div class="window-right">
+        <a href="pill-lab.html" class="btn btn-ghost btn-sm">Pílula</a>
+      </div>
+    </header>
+
+    <main class="onboard-stage">
+      <section class="icon-pane">
+        <div class="page-header" data-dc-id="icon-page-header">
+          <h1 class="t-heading">Ícone e Favicon</h1>
+          <span class="row-meta">Derivados da esfera de partículas 3D (JarvisCore)</span>
+        </div>
+
+        <div class="icon-grid">
+          <!-- Direction 1: Obsidian Orange Orb (Recommended) -->
+          <article class="icon-card is-picked" data-dc-id="icon-variant-obsidian">
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center">
+              <span class="row-title">A · Esfera Laranja</span>
+              <span class="t-mono" style="color:var(--accent-text)">Principal</span>
+            </div>
+
+            <div class="icon-hero-slot" data-icon="obsidian" data-px="112"></div>
+
+            <div class="scale-row">
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="obsidian" data-px="48"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">48</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="obsidian" data-px="32"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">32</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="obsidian" data-px="16"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">16</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Direction 2: Aurora Signal Orb -->
+          <article class="icon-card" data-dc-id="icon-variant-aurora">
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center">
+              <span class="row-title">B · Esfera Aurora</span>
+              <span class="t-mono" style="color:#7cc4ff">Azul</span>
+            </div>
+
+            <div class="icon-hero-slot" data-icon="aurora" data-px="112"></div>
+
+            <div class="scale-row">
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="aurora" data-px="48"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">48</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="aurora" data-px="32"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">32</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="aurora" data-px="16"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">16</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Direction 3: Monochrome Silver Orb -->
+          <article class="icon-card" data-dc-id="icon-variant-mono">
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center">
+              <span class="row-title">C · Prata Puro</span>
+              <span class="t-mono" style="color:var(--ink-muted)">Mono</span>
+            </div>
+
+            <div class="icon-hero-slot" data-icon="mono" data-px="112"></div>
+
+            <div class="scale-row">
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="mono" data-px="48"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">48</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="mono" data-px="32"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">32</span>
+              </div>
+              <div class="scale-item">
+                <div class="icon-hero-slot" data-icon="mono" data-px="16"></div>
+                <span class="t-mono" style="color:var(--ink-faint)">16</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="context-strip">
+          <div class="ctx-card" data-dc-id="browser-favicon-preview">
+            <span class="t-section">Favicon 16px na aba</span>
+            <div class="browser-bar">
+              <div class="browser-tab">
+                <div class="icon-hero-slot" data-icon="obsidian" data-px="16"></div>
+                <span>Nex Voice</span>
+              </div>
+              <div class="browser-tab is-idle">
+                <div class="icon-hero-slot" data-icon="aurora" data-px="16"></div>
+                <span>Nex Voice</span>
+              </div>
+              <div class="browser-tab is-idle">
+                <div class="icon-hero-slot" data-icon="mono" data-px="16"></div>
+                <span>Docs</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ctx-card" data-dc-id="dock-icon-preview">
+            <span class="t-section">Dock / Taskbar</span>
+            <div class="dock-bar">
+              <span class="dock-placeholder"></span>
+              <div class="icon-hero-slot" data-icon="obsidian" data-px="38"></div>
+              <div class="icon-hero-slot" data-icon="aurora" data-px="38"></div>
+              <div class="icon-hero-slot" data-icon="mono" data-px="38"></div>
+              <span class="dock-placeholder"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Deterministic 3D Fibonacci dot sphere SVG generator (mirrors JarvisCore 3D projection)
+      const PALETTES = {
+        obsidian: { bg: "#070708", rim: "#ffab78", mid: "#f28b54", spark: "#ffffff", glow: "rgba(242,139,84,0.28)" },
+        aurora: { bg: "#06080f", rim: "#c4b5fd", mid: "#0088ff", spark: "#ffffff", glow: "rgba(0,136,255,0.28)" },
+        mono: { bg: "#060607", rim: "#ffffff", mid: "#b4b6bc", spark: "#ffffff", glow: "rgba(255,255,255,0.16)" },
+      };
+
+      function buildOrbSvg(kind, px) {
+        const pal = PALETTES[kind];
+        const count = px <= 20 ? 34 : px <= 40 ? 64 : 110;
+        const dots = [];
+        const cx = 32, cy = 32, radius = 19.5;
+        const rotY = 0.55, rotX = 0.32;
+        const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+        const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+        for (let i = 0; i < count; i++) {
+          const y = 1 - (i / (count - 1)) * 2;
+          const r = Math.sqrt(Math.max(0, 1 - y * y));
+          const theta = i * 2.399963229728653;
+          const ux = Math.cos(theta) * r;
+          const uy = y;
+          const uz = Math.sin(theta) * r;
+
+          const x1 = ux * cosY + uz * sinY;
+          const z1 = -ux * sinY + uz * cosY;
+          const y2 = uy * cosX - z1 * sinX;
+          const z2 = uy * sinX + z1 * cosX;
+
+          const rim = Math.pow(Math.max(0, 1 - Math.abs(z2)), 1.5);
+          const front = (z2 + 1) * 0.5;
+          const alpha = Math.min(1, 0.14 + front * 0.24 + rim * 0.72);
+          if (alpha < 0.18) continue;
+
+          const sx = (cx + x1 * radius).toFixed(2);
+          const sy = (cy + y2 * radius).toFixed(2);
+          const baseR = px <= 20 ? 1.55 : px <= 40 ? 1.15 : 0.92;
+          const dotR = (baseR * (0.68 + rim * 0.58 + front * 0.22)).toFixed(2);
+          const fill = i % 19 === 0 && front > 0.55 ? pal.spark : rim > 0.55 ? pal.rim : pal.mid;
+
+          dots.push(`<circle cx="${sx}" cy="${sy}" r="${dotR}" fill="${fill}" opacity="${alpha.toFixed(2)}"/>`);
+        }
+
+        const gid = `g_${kind}_${px}_${Math.floor(Math.random() * 9999)}`;
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${px}" height="${px}" style="display:block;flex:none">
+          <defs>
+            <radialGradient id="${gid}" cx="50%" cy="50%" r="48%">
+              <stop offset="0%" stop-color="${pal.mid}" stop-opacity="0.32"/>
+              <stop offset="70%" stop-color="${pal.mid}" stop-opacity="0.05"/>
+              <stop offset="100%" stop-color="${pal.mid}" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect x="1.5" y="1.5" width="61" height="61" rx="15" fill="${pal.bg}" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+          <circle cx="32" cy="32" r="24" fill="url(#${gid})"/>
+          ${dots.join("")}
+        </svg>`;
+      }
+
+      document.querySelectorAll(".icon-hero-slot").forEach((slot) => {
+        slot.innerHTML = buildOrbSvg(slot.dataset.icon, parseInt(slot.dataset.px, 10));
+      });
+    })();
+  </script>
+</body>
+</html>

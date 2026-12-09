@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Motor e Prontidão</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .step-center {
+      width: 100%;
+      max-width: 580px;
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .summary-cell {
+      padding: 12px 14px;
+      border-radius: var(--radius-card);
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="onboarding-engine-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <div class="brand-lockup" style="padding:0">
+          <canvas data-jarvis data-size="18" data-phase="sent" data-palette="obsidian"></canvas>
+          <span class="brand-name" style="font-size:13px">Nex Voice</span>
+        </div>
+      </div>
+      <div class="window-right">
+        <div class="variant-switch" data-dc-id="theme-preview-toggle">
+          <button type="button" class="variant-pill" data-set-theme="aurora">Aurora</button>
+          <button type="button" class="variant-pill is-active" data-set-theme="obsidian">Obsidian</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="onboard-stage">
+      <section class="onboard-frame" data-dc-id="onboarding-engine-frame">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="t-mono" style="color:var(--ok)">4 / 4</span>
+          <div class="step-track">
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-active"></span>
+          </div>
+        </div>
+
+        <div class="step-center">
+          <h1 class="t-heading" style="font-size:26px" data-dc-id="engine-heading">Pronto para usar</h1>
+
+          <div class="list-box" data-dc-id="engines-connection-card">
+            <div class="list-row">
+              <span class="row-title">ChatGPT</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ok)">
+                <span class="status-dot is-ok"></span> Conectado
+              </span>
+            </div>
+
+            <div class="list-row">
+              <div>
+                <div class="row-title">Groq</div>
+                <div class="row-meta">Fallback rápido</div>
+              </div>
+              <div style="display:flex;gap:8px;width:270px">
+                <input type="password" class="input" style="flex:1;height:32px" placeholder="gsk_..." data-dc-id="groq-key-input" />
+                <button type="button" class="btn btn-sm" id="saveGroqBtn">Salvar</button>
+              </div>
+            </div>
+
+            <div class="list-row">
+              <span class="row-title">Idioma</span>
+              <select class="select" data-dc-id="language-select">
+                <option value="pt" selected>Português</option>
+                <option value="en">English</option>
+                <option value="auto">Automático</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="summary-strip" data-dc-id="readiness-summary-card">
+            <div class="summary-cell">
+              <span class="row-meta">Atalho</span>
+              <span class="row-title"><span class="kbd">Alt+Espaço</span></span>
+            </div>
+            <div class="summary-cell">
+              <span class="row-meta">Mãos livres</span>
+              <span class="row-title">"Oi Nex" · 5/5</span>
+            </div>
+            <div class="summary-cell">
+              <span class="row-meta">Microfone</span>
+              <span class="row-title">AirPods Pro</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between" data-dc-id="onboarding-finish-footer">
+          <a href="onboarding-voice-match.html" class="btn">← Voltar</a>
+          <a href="hub-home-obsidian.html" class="btn btn-primary" data-dc-id="finish-onboarding-btn">Abrir Nex Voice</a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const saveBtn = document.getElementById("saveGroqBtn");
+      saveBtn.addEventListener("click", () => {
+        saveBtn.textContent = "Salva ✓";
+        saveBtn.style.color = "var(--ok)";
+      });
+      document.querySelectorAll("[data-set-theme]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const t = b.dataset.setTheme;
+          document.documentElement.dataset.theme = t;
+          document.querySelectorAll("[data-set-theme]").forEach((x) => x.classList.toggle("is-active", x === b));
+          document.querySelectorAll("canvas[data-jarvis]").forEach((c) => { if (c._jarvis) c._jarvis.palette = t; });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Treino Oi Nex (5x)</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .train-center {
+      width: 100%;
+      max-width: 520px;
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 20px;
+    }
+
+    .train-card {
+      width: 100%;
+      border-radius: var(--radius-card);
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 32px 28px 26px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .core-halo {
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--border-subtle);
+      transition: transform 260ms var(--ease-spring), border-color 180ms ease;
+    }
+
+    .core-halo.is-burst {
+      transform: scale(1.08);
+      border-color: var(--accent-border);
+    }
+
+    .sample-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sample-pill {
+      width: 40px;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      transition: background 220ms ease;
+    }
+
+    .sample-pill.is-done { background: var(--accent); }
+    .sample-pill.is-current { background: #ffffff; }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="onboarding-voice-match-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <div class="brand-lockup" style="padding:0">
+          <canvas data-jarvis data-size="18" data-phase="listening" data-palette="obsidian"></canvas>
+          <span class="brand-name" style="font-size:13px">Nex Voice</span>
+        </div>
+      </div>
+      <div class="window-right">
+        <div class="variant-switch" data-dc-id="theme-preview-toggle">
+          <button type="button" class="variant-pill" data-set-theme="aurora">Aurora</button>
+          <button type="button" class="variant-pill is-active" data-set-theme="obsidian">Obsidian</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="onboard-stage">
+      <section class="onboard-frame" data-dc-id="voice-match-frame">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="t-mono" style="color:var(--ink-muted)">3 / 4</span>
+          <div class="step-track">
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-active"></span>
+            <span class="step-seg"></span>
+          </div>
+        </div>
+
+        <div class="train-center">
+          <div data-dc-id="voice-match-heading">
+            <h1 class="t-heading" style="font-size:26px">Ensine "Oi Nex"</h1>
+          </div>
+
+          <div class="train-card" data-dc-id="voice-match-trainer">
+            <span class="t-mono" id="sampleCounter" style="color:var(--ink-muted)">2 / 5</span>
+
+            <div class="core-halo" id="coreHalo" data-dc-id="training-jarvis-core">
+              <canvas id="trainCore" data-jarvis data-size="88" data-phase="listening" data-autospeak="true" data-palette="obsidian"></canvas>
+            </div>
+
+            <div>
+              <div id="promptPhrase" style="font-size:20px;font-weight:500;letter-spacing:-0.025em">Diga "Oi Nex"</div>
+              <div id="promptStyle" class="row-meta" style="margin-top:4px">um pouco mais rápido</div>
+            </div>
+
+            <div class="sample-pills" data-dc-id="sample-progress-dots">
+              <span class="sample-pill is-done"></span>
+              <span class="sample-pill is-current"></span>
+              <span class="sample-pill"></span>
+              <span class="sample-pill"></span>
+              <span class="sample-pill"></span>
+            </div>
+
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <button type="button" class="btn btn-primary btn-sm" id="captureBtn" data-dc-id="simulate-sample-btn">Simular fala</button>
+              <button type="button" class="btn btn-sm" id="resetBtn">Refazer</button>
+            </div>
+          </div>
+
+          <span class="row-meta" data-dc-id="offline-privacy-note">Processado localmente. Só responde à sua voz.</span>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between" data-dc-id="voice-match-footer">
+          <a href="onboarding-mic.html" class="btn">← Voltar</a>
+          <div style="display:flex;align-items:center;gap:8px">
+            <a href="onboarding-engine.html" class="btn btn-ghost" data-dc-id="skip-training-link">Pular</a>
+            <a href="onboarding-engine.html" class="btn btn-primary" data-dc-id="next-engine-btn">Continuar →</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const variations = ["tom normal", "um pouco mais rápido", "mais calmo", "firme e claro", "natural"];
+      let step = 1;
+      const counter = document.getElementById("sampleCounter");
+      const phrase = document.getElementById("promptPhrase");
+      const style = document.getElementById("promptStyle");
+      const pills = Array.from(document.querySelectorAll(".sample-pill"));
+      const halo = document.getElementById("coreHalo");
+      const core = document.getElementById("trainCore");
+      const captureBtn = document.getElementById("captureBtn");
+      const resetBtn = document.getElementById("resetBtn");
+
+      function render() {
+        pills.forEach((p, i) => {
+          p.classList.toggle("is-done", i < step);
+          p.classList.toggle("is-current", i === step);
+        });
+        if (step >= 5) {
+          counter.textContent = "5 / 5";
+          counter.style.color = "var(--ok)";
+          phrase.textContent = "Voz calibrada.";
+          style.textContent = 'Pronto para "Oi Nex"';
+          captureBtn.textContent = "Calibrado ✓";
+          if (core._jarvis) { core._jarvis.phase = "sent"; core._jarvis.autoSpeak = false; }
+        } else {
+          counter.textContent = `${step + 1} / 5`;
+          counter.style.color = "var(--ink-muted)";
+          phrase.textContent = 'Diga "Oi Nex"';
+          style.textContent = variations[step];
+          captureBtn.textContent = "Simular fala";
+          if (core._jarvis) { core._jarvis.phase = "listening"; core._jarvis.autoSpeak = true; }
+        }
+      }
+
+      captureBtn.addEventListener("click", () => {
+        if (step >= 5) return;
+        halo.classList.add("is-burst");
+        setTimeout(() => halo.classList.remove("is-burst"), 220);
+        step++;
+        render();
+      });
+      resetBtn.addEventListener("click", () => { step = 0; render(); });
+
+      document.querySelectorAll("[data-set-theme]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const t = b.dataset.setTheme;
+          document.documentElement.dataset.theme = t;
+          document.querySelectorAll("[data-set-theme]").forEach((x) => x.classList.toggle("is-active", x === b));
+          document.querySelectorAll("canvas[data-jarvis]").forEach((c) => { if (c._jarvis) c._jarvis.palette = t; });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

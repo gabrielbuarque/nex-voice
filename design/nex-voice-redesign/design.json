@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "title": "Nex Voice — Redesign Completo",
+  "kind": "prototype",
+  "description": "Redesign completo e interativo do Nex Voice (Windows e macOS): comparativo Superwhisper Aurora vs Obsidian Nex, onboarding com teste ao vivo imediato, Studio Hub com Inicio e Historico, todas as configuracoes, 3 evolucoes da pilula flutuante e overlay de treino 5x.",
+  "artboards": [
+    {
+      "id": "welcome-aurora",
+      "title": "Boas-vindas Ao Vivo · Superwhisper Aurora",
+      "file": "welcome-aurora.html",
+      "width": 960,
+      "height": 680,
+      "group": "1. Primeiro Impacto (Direcoes)"
+    },
+    {
+      "id": "welcome-obsidian",
+      "title": "Boas-vindas Ao Vivo · Obsidian Nex",
+      "file": "welcome-obsidian.html",
+      "width": 960,
+      "height": 680,
+      "group": "1. Primeiro Impacto (Direcoes)"
+    },
+    {
+      "id": "onboarding-mic",
+      "title": "Onboarding 2 · Microfone Ao Vivo",
+      "file": "onboarding-mic.html",
+      "width": 960,
+      "height": 680,
+      "group": "2. Fluxo de Onboarding"
+    },
+    {
+      "id": "onboarding-voice-match",
+      "title": "Onboarding 3 · Treino Oi Nex (5x)",
+      "file": "onboarding-voice-match.html",
+      "width": 960,
+      "height": 680,
+      "group": "2. Fluxo de Onboarding"
+    },
+    {
+      "id": "onboarding-engine",
+      "title": "Onboarding 4 · Motor e Prontidao",
+      "file": "onboarding-engine.html",
+      "width": 960,
+      "height": 680,
+      "group": "2. Fluxo de Onboarding"
+    },
+    {
+      "id": "hub-home-aurora",
+      "title": "Hub Inicio · Superwhisper Aurora",
+      "file": "hub-home-aurora.html",
+      "width": 960,
+      "height": 680,
+      "group": "3. Studio Hub (Direcoes)"
+    },
+    {
+      "id": "hub-home-obsidian",
+      "title": "Hub Inicio · Obsidian Nex",
+      "file": "hub-home-obsidian.html",
+      "width": 960,
+      "height": 680,
+      "group": "3. Studio Hub (Direcoes)"
+    },
+    {
+      "id": "hub-mic",
+      "title": "Hub · Microfone",
+      "file": "hub-mic.html",
+      "width": 960,
+      "height": 680,
+      "group": "4. Studio Hub (Configuracoes)"
+    },
+    {
+      "id": "hub-voice",
+      "title": "Hub · Fluxo de Voz",
+      "file": "hub-voice.html",
+      "width": 960,
+      "height": 680,
+      "group": "4. Studio Hub (Configuracoes)"
+    },
+    {
+      "id": "hub-dictionary",
+      "title": "Hub · Dicionario",
+      "file": "hub-dictionary.html",
+      "width": 960,
+      "height": 680,
+      "group": "4. Studio Hub (Configuracoes)"
+    },
+    {
+      "id": "hub-engines",
+      "title": "Hub · Motores e Conta",
+      "file": "hub-engines.html",
+      "width": 960,
+      "height": 680,
+      "group": "4. Studio Hub (Configuracoes)"
+    },
+    {
+      "id": "pill-lab",
+      "title": "Pilula Flutuante · 3 Evolucoes Interativas",
+      "file": "pill-lab.html",
+      "width": 1120,
+      "height": 740,
+      "group": "5. Pilula Flutuante e Overlays"
+    },
+    {
+      "id": "training-overlay",
+      "title": "Overlay Treino 5x e Bandeja do Sistema",
+      "file": "training-overlay.html",
+      "width": 960,
+      "height": 680,
+      "group": "5. Pilula Flutuante e Overlays"
+    },
+    {
+      "id": "icon-favicon",
+      "title": "Icone do App e Favicon (Jarvis Core)",
+      "file": "icon-favicon.html",
+      "width": 960,
+      "height": 680,
+      "group": "6. Identidade e Favicon"
+    }
+  ],
+  "tweaks": [
+    {
+      "id": "accent-aurora",
+      "label": "Acento Aurora",
+      "var": "--accent-aurora",
+      "type": "color",
+      "default": "#0088ff"
+    },
+    {
+      "id": "accent-nex",
+      "label": "Acento Obsidian Nex",
+      "var": "--accent-nex",
+      "type": "color",
+      "default": "#f28b54"
+    },
+    {
+      "id": "aurora-opacity",
+      "label": "Brilho no topo (max 16%)",
+      "var": "--aurora-opacity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "step": 0.1,
+      "unit": "",
+      "default": 0.5
+    },
+    {
+      "id": "radius-card",
+      "label": "Raio dos Cards",
+      "var": "--radius-card",
+      "type": "range",
+      "min": 8,
+      "max": 22,
+      "step": 2,
+      "unit": "px",
+      "default": 12
+    },
+    {
+      "id": "pill-height",
+      "label": "Altura da Pilula",
+      "var": "--pill-height",
+      "type": "range",
+      "min": 34,
+      "max": 48,
+      "step": 2,
+      "unit": "px",
+      "default": 40
+    },
+    {
+      "id": "content-gap",
+      "label": "Respiro entre Blocos",
+      "var": "--content-gap",
+      "type": "range",
+      "min": 12,
+      "max": 36,
+      "step": 4,
+      "unit": "px",
+      "default": 24
+    }
+  ]
+}

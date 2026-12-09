@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Pílula Flutuante (3 Evoluções)</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .lab-wrap {
+      flex: 1;
+      min-height: 0;
+      padding: 0 8px 8px;
+      display: flex;
+    }
+
+    .lab-pane {
+      flex: 1;
+      min-height: 0;
+      border-radius: 14px;
+      background: var(--pane-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 28px 32px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      overflow-y: auto;
+    }
+
+    .lab-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .evo-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .evo-card {
+      border-radius: 14px;
+      background: #0b0b0d;
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    .evo-head {
+      padding: 16px 18px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .evo-stage {
+      flex: 1;
+      min-height: 290px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 24px 16px 34px;
+      /* Subtle dark desktop wallpaper simulation (matte, zero loud gradients) */
+      background: #141417;
+    }
+
+    .mock-editor {
+      position: absolute;
+      inset: 16px 16px 86px;
+      border-radius: 10px;
+      background: #101012;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .mock-line {
+      height: 7px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .evo-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--ink-muted);
+      background: #0e0e10;
+    }
+
+    /* Variant B: Subtle hairline aurora border ONLY when active */
+    .pill-aurora-rim.is-listening,
+    .pill-aurora-rim.is-transcribing {
+      border-color: rgba(100, 168, 255, 0.45);
+      box-shadow:
+        0 20px 48px -12px rgba(0, 0, 0, 0.85),
+        0 0 0 1px rgba(138, 108, 224, 0.25),
+        inset 0 1px 0 rgba(160, 210, 255, 0.16);
+    }
+
+    /* Variant C: Ultra-compact standby dot capsule */
+    .pill-whisper.is-standby {
+      height: 34px;
+      background: rgba(8, 8, 10, 0.88);
+    }
+
+    .pill-whisper.is-standby .nex-pill-inner {
+      padding: 0 10px 0 6px;
+      gap: 6px;
+    }
+
+    .pill-whisper.is-standby:hover {
+      border-color: rgba(255, 255, 255, 0.24);
+      transform: translateY(-1px);
+    }
+
+    .micro-eq {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 12px;
+    }
+
+    .micro-eq span {
+      width: 2px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--accent);
+      animation: eq-bounce 680ms ease-in-out infinite alternate;
+    }
+
+    .micro-eq span:nth-child(2) { animation-delay: 140ms; }
+    .micro-eq span:nth-child(3) { animation-delay: 280ms; }
+    .micro-eq span:nth-child(4) { animation-delay: 90ms; }
+
+    @keyframes eq-bounce {
+      from { height: 3px; opacity: 0.55; }
+      to { height: 12px; opacity: 1; }
+    }
+
+    .all-states-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="pill-lab-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <a href="hub-home-obsidian.html" class="btn btn-ghost btn-sm">← Voltar ao Hub</a>
+      </div>
+      <div class="window-right">
+        <a href="training-overlay.html" class="btn btn-ghost btn-sm">Treino 5x e Bandeja</a>
+        <a href="icon-favicon.html" class="btn btn-ghost btn-sm">Ícone e Favicon</a>
+      </div>
+    </header>
+
+    <main class="lab-wrap">
+      <section class="lab-pane">
+        <div class="lab-top" data-dc-id="pill-lab-controls">
+          <h1 class="t-heading">Pílula flutuante</h1>
+
+          <div class="seg" id="stateSwitch" data-dc-id="pill-state-switcher">
+            <button type="button" class="seg-btn" data-state="standby">Standby</button>
+            <button type="button" class="seg-btn is-active" data-state="listening">Ouvindo</button>
+            <button type="button" class="seg-btn" data-state="transcribing">Transcrevendo</button>
+            <button type="button" class="seg-btn" data-state="sent">Enviado</button>
+            <button type="button" class="seg-btn" data-state="error">Erro</button>
+          </div>
+        </div>
+
+        <div class="evo-grid">
+          <!-- Evolution A: Refined Approved -->
+          <article class="evo-card" data-dc-id="pill-evo-a">
+            <div class="evo-head">
+              <span class="row-title">A · Obsidian Refinada</span>
+              <span class="t-mono" style="color:var(--accent-text)">Atual +</span>
+            </div>
+            <div class="evo-stage">
+              <div class="mock-editor" aria-hidden="true">
+                <div class="mock-line" style="width:42%"></div>
+                <div class="mock-line" style="width:76%"></div>
+                <div class="mock-line" style="width:62%"></div>
+                <div class="mock-line" style="width:34%"></div>
+              </div>
+              <div class="nex-pill" id="pillA" data-dc-id="pill-a-live">
+                <div class="nex-pill-inner" id="pillAInner"></div>
+                <div class="nex-pill-progress" id="pillAProg" style="width:0%"></div>
+              </div>
+            </div>
+            <div class="evo-foot">40px · JarvisCore laranja · morfismo elástico</div>
+          </article>
+
+          <!-- Evolution B: Aurora Rim + Micro EQ -->
+          <article class="evo-card" data-dc-id="pill-evo-b">
+            <div class="evo-head">
+              <span class="row-title">B · Borda Aurora</span>
+              <span class="t-mono" style="color:#7cc4ff">Aurora</span>
+            </div>
+            <div class="evo-stage">
+              <div class="mock-editor" aria-hidden="true">
+                <div class="mock-line" style="width:52%"></div>
+                <div class="mock-line" style="width:68%"></div>
+                <div class="mock-line" style="width:80%"></div>
+                <div class="mock-line" style="width:28%"></div>
+              </div>
+              <div class="nex-pill pill-aurora-rim" id="pillB" data-dc-id="pill-b-live">
+                <div class="nex-pill-inner" id="pillBInner"></div>
+                <div class="nex-pill-progress" id="pillBProg" style="width:0%;background:#7cc4ff"></div>
+              </div>
+            </div>
+            <div class="evo-foot">Filete azul/lavanda ao ouvir · micro-barras de voz</div>
+          </article>
+
+          <!-- Evolution C: Ultra-compact Whisper Bar -->
+          <article class="evo-card" data-dc-id="pill-evo-c">
+            <div class="evo-head">
+              <span class="row-title">C · Standby Mínimo</span>
+              <span class="t-mono" style="color:var(--ink-muted)">Discreta</span>
+            </div>
+            <div class="evo-stage">
+              <div class="mock-editor" aria-hidden="true">
+                <div class="mock-line" style="width:36%"></div>
+                <div class="mock-line" style="width:70%"></div>
+                <div class="mock-line" style="width:55%"></div>
+                <div class="mock-line" style="width:48%"></div>
+              </div>
+              <div class="nex-pill pill-whisper" id="pillC" data-dc-id="pill-c-live">
+                <div class="nex-pill-inner" id="pillCInner"></div>
+                <div class="nex-pill-progress" id="pillCProg" style="width:0%;background:#f28b54"></div>
+              </div>
+            </div>
+            <div class="evo-foot">34px em standby (sem texto) · expande ao falar</div>
+          </article>
+        </div>
+
+        <div class="all-states-strip" data-dc-id="pill-behavior-notes">
+          <span class="row-meta">Clique nos estados acima para testar o morfismo, as partículas e a barra de silêncio ao vivo.</span>
+          <span class="kbd">Alt+Espaço</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const closeSvg = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+      const checkSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#27c93f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+      const pills = [
+        { el: document.getElementById("pillA"), inner: document.getElementById("pillAInner"), prog: document.getElementById("pillAProg"), palette: "obsidian", variant: "a" },
+        { el: document.getElementById("pillB"), inner: document.getElementById("pillBInner"), prog: document.getElementById("pillBProg"), palette: "aurora", variant: "b" },
+        { el: document.getElementById("pillC"), inner: document.getElementById("pillCInner"), prog: document.getElementById("pillCProg"), palette: "obsidian", variant: "c" },
+      ];
+
+      function renderState(state) {
+        pills.forEach((p) => {
+          p.el.className = "nex-pill" + (p.variant === "b" ? " pill-aurora-rim" : p.variant === "c" ? " pill-whisper" : "") + " is-" + state;
+          p.prog.style.width = state === "listening" ? "62%" : "0%";
+
+          let html = "";
+          const coreSize = p.variant === "c" && state === "standby" ? 22 : 26;
+          if (state === "sent") {
+            html = `${checkSvg}<span class="nex-pill-text">Enviado · 238ms</span>`;
+          } else if (state === "standby") {
+            if (p.variant === "c") {
+              html = `<canvas data-jarvis data-size="${coreSize}" data-phase="standby" data-palette="${p.palette}"></canvas><span class="status-dot is-accent" style="width:5px;height:5px"></span>`;
+            } else {
+              html = `<canvas data-jarvis data-size="${coreSize}" data-phase="standby" data-palette="${p.palette}"></canvas><span class="nex-pill-text">Oi Nex</span>`;
+            }
+          } else if (state === "listening") {
+            const eq = p.variant === "b"
+              ? '<span class="micro-eq" style="--accent:#7cc4ff"><span></span><span></span><span></span><span></span></span>'
+              : "";
+            html = `<canvas data-jarvis data-size="26" data-phase="listening" data-autospeak="true" data-palette="${p.palette}"></canvas>${eq}<span class="nex-pill-text">Manda o link antes...</span><button type="button" class="nex-pill-close" aria-label="Cancelar">${closeSvg}</button>`;
+          } else if (state === "transcribing") {
+            html = `<canvas data-jarvis data-size="26" data-phase="transcribing" data-palette="${p.palette}"></canvas><span class="nex-pill-text is-muted">Transcrevendo...</span>`;
+          } else if (state === "error") {
+            html = `<canvas data-jarvis data-size="26" data-phase="error" data-palette="${p.palette}"></canvas><span class="nex-pill-text">Sem conexão</span><button type="button" class="nex-pill-retry">Tentar</button><button type="button" class="nex-pill-close">${closeSvg}</button>`;
+          }
+
+          p.inner.innerHTML = html;
+          const c = p.inner.querySelector("canvas[data-jarvis]");
+          if (c && window.NexJarvis) window.NexJarvis.mountJarvis(c);
+        });
+      }
+
+      document.querySelectorAll("#stateSwitch .seg-btn").forEach((btn) => {
+        btn.addEventListener("click", () => renderState(btn.dataset.state));
+      });
+
+      renderState("listening");
+    })();
+  </script>
+</body>
+</html>

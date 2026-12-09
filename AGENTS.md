@@ -24,7 +24,7 @@ You own this codebase and evolve it cleanly. Prefer simple, verifiable, low-memo
 2. **Never steal focus from the active app.** The `overlay` window stays `focus: false` and click-through outside the pill.
 3. **Never paste into the wrong window.** Capture foreground window identity at start of speech and verify before injecting keystrokes.
 4. **Never write to `~/.codex/auth.json`.** Strictly read-only.
-5. **Follow `DESIGN.md`.** Pill stays `#050505` + `JarvisCore` (`#F28B54` active); Hub & Onboarding stay ElevenLabs Editorial Light (`#F5F5F5`, `#FFFFFF`, `Instrument Serif`, solid `#1C1917` ink pill buttons).
+5. **Follow `DESIGN.md`** as the user-provided Superwhisper design reference for future design work. Preserve the approved floating pill; its previous design is documented in `DESIGN-pill-approved.md`. The existing UI has not yet been redesigned to match the new reference.
 
 ## Commands
 

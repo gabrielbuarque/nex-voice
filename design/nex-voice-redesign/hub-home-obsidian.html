@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Início (Obsidian)</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .home-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 196px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .hotkey-banner {
+      border-radius: var(--radius-card);
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      transition: border-color 180ms ease;
+    }
+
+    .hotkey-banner.is-live {
+      border-color: var(--accent-border);
+    }
+
+    .banner-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .banner-title {
+      font-size: 14.5px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--ink-primary);
+    }
+
+    .dict-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .dict-row {
+      display: grid;
+      grid-template-columns: 54px minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 14px;
+      padding: 15px 18px;
+      border-top: 1px solid var(--border-subtle);
+      transition: background 120ms ease;
+    }
+
+    .dict-row:first-child { border-top: 0; }
+    .dict-row:hover { background: rgba(255, 255, 255, 0.02); }
+
+    .dict-time {
+      font-size: 12px;
+      color: var(--ink-faint);
+      font-variant-numeric: tabular-nums;
+      padding-top: 2px;
+    }
+
+    .dict-text {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink-primary);
+    }
+
+    .copy-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-faint);
+      font-size: 11.5px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .dict-row:hover .copy-btn {
+      color: var(--ink-secondary);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .copy-btn:hover { color: var(--ink-primary) !important; }
+
+    .rail-card {
+      border-radius: var(--radius-card);
+      background: var(--card-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .stat-line {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .stat-num {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-primary);
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .rail-divider {
+      height: 1px;
+      background: var(--border-subtle);
+    }
+
+    .rail-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+
+    .rail-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="hub-home-obsidian-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <button type="button" class="window-icon-btn" aria-label="Sidebar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+      <div class="window-right">
+        <div class="variant-switch" data-dc-id="hub-theme-switcher">
+          <a href="hub-home-aurora.html" class="variant-pill">Aurora</a>
+          <a href="hub-home-obsidian.html" class="variant-pill is-active">Obsidian</a>
+        </div>
+        <div class="win-controls" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2"/></svg>
+          <svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.2"/></svg>
+        </div>
+      </div>
+    </header>
+
+    <div class="hub-shell">
+      <aside class="hub-sidebar" data-dc-id="hub-sidebar">
+        <div>
+          <div class="brand-lockup" data-dc-id="sidebar-brand">
+            <canvas data-jarvis data-size="22" data-phase="listening" data-palette="obsidian"></canvas>
+            <span class="brand-name">Nex Voice</span>
+          </div>
+
+          <nav class="hub-nav" data-dc-id="sidebar-nav">
+            <a href="hub-home-obsidian.html" class="nav-item is-active" data-dc-id="nav-home">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              Início
+            </a>
+            <a href="hub-mic.html" class="nav-item" data-dc-id="nav-mic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
+              Microfone
+            </a>
+            <a href="hub-voice.html" class="nav-item" data-dc-id="nav-voice">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4M7 7v10M12 4v16M17 7v10M21 10v4"/></svg>
+              Fluxo de voz
+            </a>
+            <a href="hub-dictionary.html" class="nav-item" data-dc-id="nav-dictionary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v17H6a2 2 0 0 1-2-2V5ZM4 17a2 2 0 0 1 2-2h13M8 7h7M8 10h7"/></svg>
+              Dicionário
+            </a>
+            <a href="hub-engines.html" class="nav-item" data-dc-id="nav-engines">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              Motores
+            </a>
+          </nav>
+        </div>
+
+        <div class="sidebar-foot" data-dc-id="sidebar-footer">
+          <a href="pill-lab.html" class="nav-item">Pílula</a>
+          <a href="icon-favicon.html" class="nav-item">Ícone e Favicon</a>
+          <a href="welcome-obsidian.html" class="nav-item">Onboarding</a>
+        </div>
+      </aside>
+
+      <main class="hub-pane" data-dc-id="hub-home-main">
+        <div class="pane-inner is-wide">
+          <div class="page-header">
+            <h1 class="t-heading">Olá, Gabriel</h1>
+          </div>
+
+          <div class="home-grid">
+            <div style="display:flex;flex-direction:column;gap:24px">
+              <div class="hotkey-banner" id="hotkeyBanner" data-dc-id="home-command-deck">
+                <div class="banner-left">
+                  <canvas id="homeCore" data-jarvis data-size="34" data-phase="listening" data-palette="obsidian"></canvas>
+                  <div>
+                    <div class="banner-title" id="bannerText">Segure <span class="kbd">Alt+Espaço</span> ou diga "Oi Nex"</div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-sm" id="quickDictBtn" data-dc-id="quick-dictate-btn">Testar</button>
+              </div>
+
+              <section data-dc-id="recent-history-section">
+                <div class="dict-head">
+                  <span class="t-section">Hoje</span>
+                  <input type="search" class="input" style="height:28px;width:180px;font-size:12px" placeholder="Buscar" id="historySearch" data-dc-id="history-search-input" />
+                </div>
+
+                <div class="list-box" id="historyFeed" data-dc-id="history-list">
+                  <article class="dict-row" data-dc-id="history-item-1">
+                    <span class="dict-time">14:32</span>
+                    <p class="dict-text">Fechou, sobe o PR da tela de login ainda hoje que eu reviso antes das seis.</p>
+                    <button type="button" class="copy-btn">Copiar</button>
+                  </article>
+
+                  <article class="dict-row" data-dc-id="history-item-2">
+                    <span class="dict-time">14:18</span>
+                    <p class="dict-text">Refatora o hook de áudio pra limpar o buffer antes de abrir a segunda sessão.</p>
+                    <button type="button" class="copy-btn">Copiar</button>
+                  </article>
+
+                  <article class="dict-row" data-dc-id="history-item-3">
+                    <span class="dict-time">13:52</span>
+                    <p class="dict-text">Chego em dez minutos, já estou saindo do escritório.</p>
+                    <button type="button" class="copy-btn">Copiar</button>
+                  </article>
+
+                  <article class="dict-row" data-dc-id="history-item-4">
+                    <span class="dict-time">11:40</span>
+                    <p class="dict-text">Oi time, segue o resumo dos próximos passos para o lançamento da nova versão.</p>
+                    <button type="button" class="copy-btn">Copiar</button>
+                  </article>
+                </div>
+              </section>
+            </div>
+
+            <aside class="rail-card" data-dc-id="home-status-rail">
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div class="stat-line"><span class="stat-num">42</span><span class="stat-label">ditados hoje</span></div>
+                <div class="stat-line"><span class="stat-num">238ms</span><span class="stat-label">latência</span></div>
+              </div>
+              <div class="rail-divider"></div>
+              <div class="rail-stack">
+                <div class="rail-item"><span class="status-dot is-ok"></span><span>ChatGPT</span></div>
+                <div class="rail-item"><span class="status-dot is-accent"></span><span>AirPods Pro</span></div>
+                <div class="rail-item"><span class="status-dot is-accent"></span><span>"Oi Nex"</span></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const btn = document.getElementById("quickDictBtn");
+      const banner = document.getElementById("hotkeyBanner");
+      const bannerText = document.getElementById("bannerText");
+      const core = document.getElementById("homeCore");
+      const feed = document.getElementById("historyFeed");
+      const search = document.getElementById("historySearch");
+
+      function bindCopy(scope) {
+        scope.querySelectorAll(".copy-btn").forEach((b) => {
+          b.addEventListener("click", () => {
+            b.textContent = "Copiado";
+            b.style.color = "var(--ok)";
+            setTimeout(() => { b.textContent = "Copiar"; b.style.color = ""; }, 1200);
+          });
+        });
+      }
+      bindCopy(document);
+
+      search.addEventListener("input", () => {
+        const q = search.value.trim().toLowerCase();
+        feed.querySelectorAll(".dict-row").forEach((el) => {
+          el.style.display = el.textContent.toLowerCase().includes(q) ? "" : "none";
+        });
+      });
+
+      let busy = false;
+      btn.addEventListener("click", () => {
+        if (busy) return;
+        busy = true;
+        banner.classList.add("is-live");
+        btn.textContent = "Ouvindo...";
+        if (core._jarvis) { core._jarvis.phase = "listening"; core._jarvis.autoSpeak = true; }
+        const phrase = "Aprova esse layout no canvas e já prepara os tokens.";
+        const words = phrase.split(" ");
+        let i = 0;
+        const tick = () => {
+          if (i < words.length) {
+            bannerText.textContent = words.slice(0, ++i).join(" ");
+            setTimeout(tick, 100);
+          } else {
+            banner.classList.remove("is-live");
+            btn.textContent = "Testar";
+            if (core._jarvis) {
+              core._jarvis.phase = "sent";
+              core._jarvis.autoSpeak = false;
+              setTimeout(() => { if (core._jarvis) core._jarvis.phase = "listening"; }, 1100);
+            }
+            const item = document.createElement("article");
+            item.className = "dict-row";
+            item.innerHTML = `<span class="dict-time">Agora</span><p class="dict-text">${phrase}</p><button type="button" class="copy-btn">Copiar</button>`;
+            feed.prepend(item);
+            bindCopy(item);
+            setTimeout(() => { bannerText.innerHTML = 'Segure <span class="kbd">Alt+Espaço</span> ou diga "Oi Nex"'; }, 1400);
+            busy = false;
+          }
+        };
+        setTimeout(tick, 200);
+      });
+    })();
+  </script>
+</body>
+</html>

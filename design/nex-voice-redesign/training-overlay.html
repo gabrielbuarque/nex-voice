@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Overlay Treino 5x e Bandeja</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .overlay-pane {
+      flex: 1;
+      min-height: 0;
+      border-radius: 14px;
+      background: var(--pane-bg);
+      border: 1px solid var(--border-subtle);
+      padding: 32px 36px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      align-items: center;
+    }
+
+    .showcase-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .train-overlay-card {
+      width: 332px;
+      padding: 20px 22px 18px;
+      border-radius: 20px;
+      background: #08080a;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+    }
+
+    .train-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+
+    .train-dots {
+      display: flex;
+      gap: 7px;
+    }
+
+    .train-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      transition: background 180ms ease, transform 180ms ease;
+    }
+
+    .train-dot.is-done { background: var(--accent); }
+    .train-dot.is-current { background: #ffffff; transform: scale(1.25); }
+
+    /* Native System Tray Menu */
+    .tray-menu {
+      width: 268px;
+      padding: 6px;
+      border-radius: 12px;
+      background: #1a1a1d;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tray-item {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--ink-primary);
+      cursor: pointer;
+    }
+
+    .tray-item:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .tray-sep {
+      height: 1px;
+      background: rgba(255, 255, 255, 0.08);
+      margin: 4px 6px;
+    }
+
+    .tray-label {
+      padding: 4px 10px 2px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink-faint);
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="training-overlay-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <a href="hub-voice.html" class="btn btn-ghost btn-sm">← Voltar ao Hub</a>
+      </div>
+      <div class="window-right">
+        <a href="pill-lab.html" class="btn btn-ghost btn-sm">Pílula</a>
+        <a href="icon-favicon.html" class="btn btn-ghost btn-sm">Ícone e Favicon</a>
+      </div>
+    </header>
+
+    <main class="onboard-stage">
+      <section class="overlay-pane">
+        <!-- Floating 5x Training Overlay -->
+        <div class="showcase-col" data-dc-id="floating-training-col">
+          <span class="t-section">Card flutuante · Treino 5x</span>
+
+          <div class="train-overlay-card" data-dc-id="floating-training-card">
+            <div class="train-top">
+              <span id="ovCounter">Treino · 2/5</span>
+              <button type="button" class="nex-pill-close" id="ovReset" title="Reiniciar">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+              </button>
+            </div>
+
+            <canvas id="ovCore" data-jarvis data-size="78" data-phase="listening" data-autospeak="true" data-palette="obsidian"></canvas>
+
+            <div>
+              <div id="ovPhrase" style="font-size:17px;font-weight:600;letter-spacing:-0.02em">Diga "Oi Nex"</div>
+              <div id="ovSub" class="row-meta" style="margin-top:3px">um pouco mais rápido</div>
+            </div>
+
+            <div class="train-dots" id="ovDots">
+              <span class="train-dot is-done"></span>
+              <span class="train-dot is-current"></span>
+              <span class="train-dot"></span>
+              <span class="train-dot"></span>
+              <span class="train-dot"></span>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-sm" id="ovNextBtn" data-dc-id="simulate-overlay-step-btn">Simular amostra</button>
+        </div>
+
+        <!-- Native System Tray Menu -->
+        <div class="showcase-col" data-dc-id="system-tray-col">
+          <span class="t-section">Menu da bandeja (1 clique)</span>
+
+          <div class="tray-menu" data-dc-id="system-tray-menu">
+            <div class="tray-item">
+              <span>Ditar agora</span>
+              <span class="t-mono" style="color:var(--ink-muted)">Alt+Esp</span>
+            </div>
+            <div class="tray-item">
+              <span>Escutar "Oi Nex"</span>
+              <span style="color:var(--ok);font-size:12px">✓</span>
+            </div>
+            <div class="tray-sep"></div>
+            <div class="tray-label">Microfone</div>
+            <div class="tray-item">
+              <span>AirPods Pro</span>
+              <span style="color:var(--accent-text);font-size:12px">●</span>
+            </div>
+            <div class="tray-item" style="color:var(--ink-secondary)">
+              <span>Shure MV7 USB</span>
+            </div>
+            <div class="tray-item" style="color:var(--ink-secondary)">
+              <span>Padrão do sistema</span>
+            </div>
+            <div class="tray-sep"></div>
+            <a href="hub-home-obsidian.html" class="tray-item">
+              <span>Abrir Nex Voice</span>
+            </a>
+            <div class="tray-item" style="color:var(--ink-muted)">
+              <span>Sair</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const vars = ["tom normal", "um pouco mais rápido", "mais calmo", "firme e claro", "natural"];
+      let step = 1;
+      const counter = document.getElementById("ovCounter");
+      const phrase = document.getElementById("ovPhrase");
+      const sub = document.getElementById("ovSub");
+      const dots = Array.from(document.querySelectorAll("#ovDots .train-dot"));
+      const core = document.getElementById("ovCore");
+
+      function draw() {
+        dots.forEach((d, i) => {
+          d.classList.toggle("is-done", i < step);
+          d.classList.toggle("is-current", i === step);
+        });
+        if (step >= 5) {
+          counter.textContent = "Treino · 5/5";
+          phrase.textContent = "Pronto!";
+          sub.textContent = '"Oi Nex" ativado';
+          if (core._jarvis) { core._jarvis.phase = "sent"; core._jarvis.autoSpeak = false; }
+        } else {
+          counter.textContent = `Treino · ${step + 1}/5`;
+          phrase.textContent = 'Diga "Oi Nex"';
+          sub.textContent = vars[step];
+          if (core._jarvis) { core._jarvis.phase = "listening"; core._jarvis.autoSpeak = true; }
+        }
+      }
+
+      document.getElementById("ovNextBtn").addEventListener("click", () => {
+        step = step >= 5 ? 0 : step + 1;
+        draw();
+      });
+      document.getElementById("ovReset").addEventListener("click", () => {
+        step = 0;
+        draw();
+      });
+    })();
+  </script>
+</body>
+</html>

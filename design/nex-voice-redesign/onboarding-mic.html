@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="obsidian">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nex Voice — Microfone</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .step-center {
+      width: 100%;
+      max-width: 580px;
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .mic-row {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--ink-primary);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-top: 1px solid var(--border-subtle);
+      transition: background 120ms ease;
+    }
+
+    .mic-row:first-child { border-top: 0; }
+    .mic-row:hover { background: rgba(255, 255, 255, 0.03); }
+    .mic-row.is-selected { background: var(--accent-soft); }
+
+    .active-tag {
+      font-size: 12px;
+      color: var(--accent-text);
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  </style>
+  <link rel="stylesheet" href="tweaks.css" />
+</head>
+<body>
+  <div class="app-window" data-dc-id="onboarding-mic-window">
+    <header class="window-bar">
+      <div class="window-left">
+        <div class="brand-lockup" style="padding:0">
+          <canvas data-jarvis data-size="18" data-phase="listening" data-palette="obsidian"></canvas>
+          <span class="brand-name" style="font-size:13px">Nex Voice</span>
+        </div>
+      </div>
+      <div class="window-right">
+        <div class="variant-switch" data-dc-id="theme-preview-toggle">
+          <button type="button" class="variant-pill" data-set-theme="aurora">Aurora</button>
+          <button type="button" class="variant-pill is-active" data-set-theme="obsidian">Obsidian</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="onboard-stage">
+      <section class="onboard-frame" data-dc-id="onboarding-mic-frame">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="t-mono" style="color:var(--ink-muted)">2 / 4</span>
+          <div class="step-track">
+            <span class="step-seg is-done"></span>
+            <span class="step-seg is-active"></span>
+            <span class="step-seg"></span>
+            <span class="step-seg"></span>
+          </div>
+        </div>
+
+        <div class="step-center">
+          <div class="page-header" data-dc-id="mic-heading">
+            <h1 class="t-heading" style="font-size:26px">Microfone</h1>
+            <button type="button" class="btn btn-sm" id="refreshMicBtn">Atualizar</button>
+          </div>
+
+          <div class="meter" data-live-meter data-dc-id="live-audio-meter">
+            <span class="row-meta" id="selectedMicTitle" style="min-width:110px">AirPods Pro</span>
+            <div class="meter-bars" aria-hidden="true">
+              <span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span>
+              <span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span>
+              <span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span>
+              <span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span>
+              <span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span><span class="meter-bar"></span>
+            </div>
+          </div>
+
+          <div class="list-box" data-dc-id="mic-device-list">
+            <button type="button" class="mic-row" data-mic="Padrão do sistema">
+              <span class="row-title">Padrão do sistema</span>
+              <span class="active-tag" style="display:none"><span class="status-dot is-accent"></span> Ativo</span>
+            </button>
+            <button type="button" class="mic-row is-selected" data-mic="AirPods Pro">
+              <span class="row-title">AirPods Pro</span>
+              <span class="active-tag"><span class="status-dot is-accent"></span> Ativo</span>
+            </button>
+            <button type="button" class="mic-row" data-mic="Shure MV7 USB">
+              <span class="row-title">Shure MV7 USB</span>
+              <span class="active-tag" style="display:none"><span class="status-dot is-accent"></span> Ativo</span>
+            </button>
+            <button type="button" class="mic-row" data-mic="Microfone Integrado">
+              <span class="row-title">Microfone Integrado</span>
+              <span class="active-tag" style="display:none"><span class="status-dot is-accent"></span> Ativo</span>
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between" data-dc-id="onboarding-mic-footer">
+          <a href="welcome-obsidian.html" class="btn">← Voltar</a>
+          <a href="onboarding-voice-match.html" class="btn btn-primary" data-dc-id="next-voice-match-btn">Continuar →</a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="jarvis-core.js"></script>
+  <script>
+    (function () {
+      const items = Array.from(document.querySelectorAll(".mic-row"));
+      const title = document.getElementById("selectedMicTitle");
+      items.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          items.forEach((el) => {
+            el.classList.remove("is-selected");
+            el.querySelector(".active-tag").style.display = "none";
+          });
+          btn.classList.add("is-selected");
+          btn.querySelector(".active-tag").style.display = "inline-flex";
+          title.textContent = btn.dataset.mic;
+        });
+      });
+
+      document.querySelectorAll("[data-set-theme]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const t = b.dataset.setTheme;
+          document.documentElement.dataset.theme = t;
+          document.querySelectorAll("[data-set-theme]").forEach((x) => x.classList.toggle("is-active", x === b));
+          document.querySelectorAll("canvas[data-jarvis]").forEach((c) => { if (c._jarvis) c._jarvis.palette = t; });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
