@@ -23,6 +23,8 @@ const DELAY_PRESETS = [
   { value: 1500, label: "1,5s" },
   { value: 2000, label: "2,0s" },
   { value: 2500, label: "2,5s" },
+  { value: 5000, label: "5s" },
+  { value: 10000, label: "10s" },
 ] as const;
 
 const ENGINE_NAMES: Record<string, string> = {
@@ -151,6 +153,8 @@ export function SettingsApp() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [micError, setMicError] = useState("");
+  const [fnEnabled, setFnEnabled] = useState(false);
+  const [fnError, setFnError] = useState("");
   const [micPermission, setMicPermission] = useState<"notDetermined" | "restricted" | "denied" | "authorized" | null>(null);
   const micPermissionRef = useRef<typeof micPermission>(null);
   const [sandboxText, setSandboxText] = useState("");
@@ -161,6 +165,7 @@ export function SettingsApp() {
     void nexApi.getSettings().then(setSettings);
     void nexApi.getEngineStatus().then(setStatus);
     void nexApi.getMicrophones().then(setMics);
+    void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
     void nexApi.microphonePermissionStatus().then((permission) => {
       micPermissionRef.current = permission;
       setMicPermission(permission);
@@ -168,6 +173,7 @@ export function SettingsApp() {
 
     const onFocus = () => {
       void nexApi.getMicrophones().then(setMics);
+      void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
       void nexApi.microphonePermissionStatus().then(async (permission) => {
         if (permission === "authorized" && micPermissionRef.current && micPermissionRef.current !== "authorized") {
           try { await nexApi.requestMicrophonePermission(); } catch (err) { setMicError(String(err)); }
@@ -958,6 +964,19 @@ export function SettingsApp() {
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span className="nx-section-label">Entrega</span>
               <div className="nx-list">
+                {isMac && (
+                  <div className="nx-row">
+                    <div>
+                      <span className="nx-row-title">Segurar Fn para ditar</span>
+                      <div className="nx-meta">{fnEnabled ? "Solte Fn para finalizar." : "Requer Monitoração de Entrada no macOS."}</div>
+                      {fnError && <div className="nx-error">{fnError}</div>}
+                    </div>
+                    {!fnEnabled && <button type="button" className="nx-btn is-sm" onClick={() => {
+                      setFnError("");
+                      void nexApi.enableFnShortcut().then(setFnEnabled).catch((err) => setFnError(String(err)));
+                    }}>Ativar Fn</button>}
+                  </div>
+                )}
                 <div className="nx-row">
                   <span className="nx-row-title">Ao terminar</span>
                   <div className="nx-seg">

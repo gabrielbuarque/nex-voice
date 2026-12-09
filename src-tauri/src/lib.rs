@@ -7,6 +7,8 @@ mod transcribe;
 mod dictionary;
 mod polish;
 mod wakeword;
+#[cfg(any(target_os = "macos", test))]
+mod fn_shortcut;
 #[cfg(target_os = "macos")]
 mod microphone_permission;
 
@@ -84,6 +86,7 @@ struct ActiveSession {
     paste_mode: PasteMode,
     expected_window: Option<String>,
     realtime: Option<Arc<RealtimeSession>>,
+    hold_to_talk: bool,
 }
 
 struct FailedCapture {
@@ -412,7 +415,10 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
 }
 
 fn begin_or_finish_listening(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    tauri::async_runtime::spawn(begin_or_finish_listening_inner(app, false));
+}
+
+async fn begin_or_finish_listening_inner(app: AppHandle, hold_to_talk: bool) {
         let state = app.state::<AppState>();
 
         // Ignore while training voice
@@ -422,7 +428,7 @@ fn begin_or_finish_listening(app: AppHandle) {
 
         let is_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
         if is_listening {
-            finish_listening(app.clone()).await;
+            if !hold_to_talk { finish_listening(app.clone()).await; }
             return;
         }
 
@@ -501,6 +507,7 @@ fn begin_or_finish_listening(app: AppHandle) {
                 paste_mode: settings.paste_mode.clone(),
                 expected_window,
                 realtime: rt_arc,
+                hold_to_talk,
             });
         }
 
@@ -544,7 +551,7 @@ fn begin_or_finish_listening(app: AppHandle) {
                     break;
                 };
 
-                if heard && silence_ms >= 600 && silence_ms < delay_ms {
+                if !hold_to_talk && heard && silence_ms >= 600 && silence_ms < delay_ms {
                     let progress = ((silence_ms - 600) as f32
                         / (delay_ms.saturating_sub(600).max(200)) as f32)
                         .clamp(0.0, 1.0);
@@ -553,8 +560,8 @@ fn begin_or_finish_listening(app: AppHandle) {
                     let _ = app_watch.emit("voice:countdown", 0.0f32);
                 }
 
-                if (heard && silence_ms >= delay_ms)
-                    || (!heard && total_ms >= 2_000)
+                if (!hold_to_talk && heard && silence_ms >= delay_ms)
+                    || (!hold_to_talk && !heard && total_ms >= 5_000)
                     || total_ms > 120_000
                 {
                     finish_listening(app_watch.clone()).await;
@@ -562,7 +569,16 @@ fn begin_or_finish_listening(app: AppHandle) {
                 }
             }
         });
-    });
+}
+
+#[cfg(target_os = "macos")]
+async fn finish_fn_listening(app: AppHandle, cancel: bool) {
+    let state = app.state::<AppState>();
+    let is_fn = state.session.lock().map(|s| s.as_ref().is_some_and(|s| s.hold_to_talk)).unwrap_or(false);
+    if is_fn {
+        if cancel { cancel_listening(app.clone(), state); }
+        else { finish_listening(app.clone()).await; }
+    }
 }
 
 async fn finish_listening(app: AppHandle) {
@@ -1166,6 +1182,36 @@ fn open_microphone_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn fn_shortcut_status(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if fn_shortcut::authorized() { fn_shortcut::start(app)?; Ok(true) } else { Ok(false) }
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(false) }
+}
+
+#[tauri::command]
+async fn enable_fn_shortcut(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if fn_shortcut::authorized() || fn_shortcut::request() {
+                fn_shortcut::start(app)?;
+                Ok(true)
+            } else {
+                open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent").map_err(|e| e.to_string())?;
+                Ok(false)
+            }
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(false) }
+}
+
+#[tauri::command]
 async fn save_api_key(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1486,6 +1532,10 @@ pub fn run() {
 
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
+            #[cfg(target_os = "macos")]
+            if fn_shortcut::authorized() {
+                let _ = fn_shortcut::start(handle.clone());
+            }
             let tray_app = handle.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let state = tray_app.state::<AppState>();
@@ -1513,6 +1563,8 @@ pub fn run() {
             microphone_permission_status,
             request_microphone_permission,
             open_microphone_settings,
+            fn_shortcut_status,
+            enable_fn_shortcut,
             save_api_key,
             login_chatgpt,
             logout_chatgpt,

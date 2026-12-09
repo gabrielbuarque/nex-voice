@@ -116,7 +116,7 @@ impl Default for NexSettings {
             language: "pt".to_string(),
             mic_name: String::new(),
             paste_mode: PasteMode::Paste,
-            silence_delay_ms: 1500,
+            silence_delay_ms: 5000,
             sounds: true,
             show_standby_pill: true,
             overlay_style: OverlayStyle::default(),

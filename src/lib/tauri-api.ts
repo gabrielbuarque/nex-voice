@@ -84,6 +84,8 @@ export const nexApi = {
   microphonePermissionStatus: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("microphone_permission_status"),
   requestMicrophonePermission: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("request_microphone_permission"),
   openMicrophoneSettings: () => invoke<void>("open_microphone_settings"),
+  fnShortcutStatus: () => invoke<boolean>("fn_shortcut_status"),
+  enableFnShortcut: () => invoke<boolean>("enable_fn_shortcut"),
   saveApiKey: (provider: "groq" | "openai", key: string) =>
     invoke<EngineStatus>("save_api_key", { provider, key }),
   loginChatGpt: () => invoke<ChatGptAuthStatus>("login_chatgpt"),
