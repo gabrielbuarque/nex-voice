@@ -151,6 +151,8 @@ export function SettingsApp() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [micError, setMicError] = useState("");
+  const [micPermission, setMicPermission] = useState<"notDetermined" | "restricted" | "denied" | "authorized" | null>(null);
+  const micPermissionRef = useRef<typeof micPermission>(null);
   const [sandboxText, setSandboxText] = useState("");
   const [lastTrial, setLastTrial] = useState<{ latencyMs: number; engine: string } | null>(null);
   const sandboxRef = useRef<HTMLTextAreaElement | null>(null);
@@ -159,9 +161,20 @@ export function SettingsApp() {
     void nexApi.getSettings().then(setSettings);
     void nexApi.getEngineStatus().then(setStatus);
     void nexApi.getMicrophones().then(setMics);
+    void nexApi.microphonePermissionStatus().then((permission) => {
+      micPermissionRef.current = permission;
+      setMicPermission(permission);
+    });
 
     const onFocus = () => {
       void nexApi.getMicrophones().then(setMics);
+      void nexApi.microphonePermissionStatus().then(async (permission) => {
+        if (permission === "authorized" && micPermissionRef.current && micPermissionRef.current !== "authorized") {
+          try { await nexApi.requestMicrophonePermission(); } catch (err) { setMicError(String(err)); }
+        }
+        micPermissionRef.current = permission;
+        setMicPermission(permission);
+      });
     };
     window.addEventListener("focus", onFocus);
 
@@ -274,6 +287,25 @@ export function SettingsApp() {
 
   const renderMicControls = () => (
     <>
+      {isMac && micPermission && micPermission !== "authorized" && (
+        <div className="nx-list">
+          <p className="nx-meta">O Nex precisa acessar o microfone para ouvir sua voz e fazer o treino.</p>
+          <button type="button" className="nx-btn is-primary" onClick={() => {
+            if (micPermission === "notDetermined") {
+              void nexApi.requestMicrophonePermission().then((permission) => {
+                micPermissionRef.current = permission;
+                setMicPermission(permission);
+                setMicError("");
+              }).catch((err) => setMicError(String(err)));
+            } else {
+              void nexApi.openMicrophoneSettings().catch((err) => setMicError(String(err)));
+            }
+          }}>
+            {micPermission === "notDetermined" ? "Permitir microfone" : "Abrir ajustes do microfone"}
+          </button>
+          {micPermission === "restricted" && <p className="nx-meta">O acesso está restrito pelo sistema.</p>}
+        </div>
+      )}
       <div className="nx-meter">
         <span className="nx-meta" style={{ minWidth: 96, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {activeMicLabel}
@@ -363,6 +395,7 @@ export function SettingsApp() {
                 <button
                   type="button"
                   className={"nx-core-btn" + (isListening ? " is-listening" : "")}
+                  disabled={isMac && micPermission !== "authorized"}
                   onClick={() => {
                     sandboxRef.current?.focus();
                     void nexApi.toggleListening();
@@ -380,7 +413,7 @@ export function SettingsApp() {
                 <div>
                   <h1 className="nx-display">Fale agora.</h1>
                   <p className="nx-meta" style={{ margin: "6px 0 0" }}>
-                    <span className="nx-kbd">{hotkeyLabel}</span> ou clique abaixo
+                    {isMac && micPermission !== "authorized" ? "Continue para permitir o acesso ao microfone." : <><span className="nx-kbd">{hotkeyLabel}</span> ou clique abaixo</>}
                   </p>
                 </div>
 
@@ -403,7 +436,7 @@ export function SettingsApp() {
                     <button
                       type="button"
                       className="nx-btn is-primary is-sm"
-                      disabled={!hasEngine}
+                      disabled={!hasEngine || (isMac && micPermission !== "authorized")}
                       onClick={() => {
                         sandboxRef.current?.focus();
                         void nexApi.toggleListening();
@@ -457,7 +490,7 @@ export function SettingsApp() {
                 <button type="button" className="nx-btn" onClick={() => setStep(0)}>
                   ← Voltar
                 </button>
-                <button type="button" className="nx-btn is-primary" onClick={() => setStep(2)}>
+                <button type="button" className="nx-btn is-primary" disabled={isMac && micPermission !== "authorized"} onClick={() => setStep(2)}>
                   Continuar →
                 </button>
               </div>
@@ -939,6 +972,13 @@ export function SettingsApp() {
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Aparência da pílula</span>
+                  <div className="nx-seg">
+                    <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "pill" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "pill" })}>Pílula</button>
+                    <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "dynamic-island" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "dynamic-island" })}>Dynamic Island</button>
                   </div>
                 </div>
                 <div className="nx-row">

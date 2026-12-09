@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { playChime } from "../lib/chimes";
 import { JarvisCore, type VoicePhase } from "../lib/jarvis-core";
 import { nexApi, type NexSettings, type TrainingEvent } from "../lib/tauri-api";
@@ -44,7 +45,8 @@ export function OverlayApp() {
   const soundsRef = useRef(true);
   soundsRef.current = settings?.sounds ?? true;
   const prevPhaseRef = useRef<VoicePhase>("standby");
-  const prevTrainStepRef = useRef(-1);
+  const draggingRef = useRef(false);
+  const dragTimerRef = useRef<number | undefined>(undefined);
 
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
@@ -66,11 +68,8 @@ export function OverlayApp() {
         if (soundsRef.current) {
           if (ev.completed) {
             playChime("send");
-          } else if (ev.active && ev.step > prevTrainStepRef.current && prevTrainStepRef.current >= 0) {
-            playChime("wake");
           }
         }
-        prevTrainStepRef.current = ev.active ? ev.step : -1;
         setTraining(ev.active ? ev : null);
       }),
       nexApi.onVoiceState((ev) => {
@@ -100,13 +99,13 @@ export function OverlayApp() {
     let inFlight = false;
     let interactive = false;
     const timer = window.setInterval(async () => {
-      if (inFlight) return;
+      if (inFlight || draggingRef.current) return;
       inFlight = true;
       try {
-        const element = document.querySelector(".nex-train-card, .nex-hud-pill");
+        const element = document.querySelector(".nex-train-card, .nex-hud-container");
         const r = element?.getBoundingClientRect();
         const inside = r ? await nexApi.overlayContainsCursor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }) : false;
-        if (!disposed && inside !== interactive) {
+        if (!disposed && !draggingRef.current && inside !== interactive) {
           await nexApi.setOverlayInteractive(inside);
           interactive = inside;
         }
@@ -115,6 +114,19 @@ export function OverlayApp() {
       } finally { inFlight = false; }
     }, 80);
     return () => { disposed = true; window.clearInterval(timer); void nexApi.setOverlayInteractive(false); };
+  }, []);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const unlisten = getCurrentWindow().onMoved(({ payload }) => {
+      window.clearTimeout(timer);
+      window.clearTimeout(dragTimerRef.current);
+      dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
+      timer = window.setTimeout(() => {
+        void nexApi.saveOverlayPosition(payload.x, payload.y);
+      }, 500);
+    });
+    return () => { window.clearTimeout(timer); window.clearTimeout(dragTimerRef.current); void unlisten.then((fn) => fn()); };
   }, []);
 
   // Dynamic Island smooth width morphing
@@ -190,8 +202,9 @@ export function OverlayApp() {
 
   return (
     <div className="nex-stage">
+      <div className="nex-hud-container">
       <div
-        className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}`}
+        className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}
         style={pillWidth ? { width: pillWidth } : undefined}
         onClick={isStandby ? () => void nexApi.toggleListening() : undefined}
         onContextMenu={(e) => {
@@ -209,6 +222,8 @@ export function OverlayApp() {
         <div className="nex-hud-inner" ref={innerRef}>
           {phase === "sent" ? (
             <CheckIcon />
+          ) : settings?.overlayStyle === "pill" ? (
+            <span className="nex-simple-dot" aria-hidden="true" />
           ) : (
             <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={24} />
           )}
@@ -282,6 +297,15 @@ export function OverlayApp() {
         {phase === "listening" && countdown > 0.03 && (
           <div className="nex-hud-progress" style={{ width: `${Math.round(countdown * 100)}%` }} />
         )}
+      </div>
+      <button type="button" className="nex-drag-handle" aria-label="Arrastar pílula" title="Arrastar pílula" onMouseDown={(event) => {
+        if (event.button === 0) {
+          draggingRef.current = true;
+          window.clearTimeout(dragTimerRef.current);
+          dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
+          void getCurrentWindow().startDragging().catch(() => { draggingRef.current = false; });
+        }
+      }} />
       </div>
     </div>
   );

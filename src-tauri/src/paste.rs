@@ -50,6 +50,7 @@ pub fn current_foreground_window_id() -> Option<String> {
 /// Verifies foreground window still matches `expected_window` before pasting.
 /// Always restores previous clipboard text cleanly afterward.
 pub fn paste_text_safely(
+    app: &tauri::AppHandle,
     text: &str,
     mode: PasteMode,
     expected_window: Option<&str>,
@@ -70,7 +71,7 @@ pub fn paste_text_safely(
 
     thread::sleep(Duration::from_millis(25));
 
-    let paste_res = (|| -> Result<(), String> {
+    let paste_keys = move || -> Result<(), String> {
         let mut enigo =
             Enigo::new(&Settings::default()).map_err(|e| format!("Falha no controlador de teclado: {e}"))?;
 
@@ -93,7 +94,18 @@ pub fn paste_text_safely(
                 .map_err(|e| format!("Erro ao enviar Enter: {e}"))?;
         }
         Ok(())
-    })();
+    };
+
+    #[cfg(target_os = "macos")]
+    let paste_res = {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        match app.run_on_main_thread(move || { let _ = tx.send(paste_keys()); }) {
+            Ok(()) => rx.recv().unwrap_or_else(|e| Err(format!("Falha ao acessar o teclado: {e}"))),
+            Err(e) => Err(format!("Falha ao acessar o teclado: {e}")),
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let paste_res = { let _ = app; paste_keys() };
 
     // Restore previous clipboard text asynchronously so target app finishes reading Ctrl+V / Cmd+V
     if let Some(prev) = previous {

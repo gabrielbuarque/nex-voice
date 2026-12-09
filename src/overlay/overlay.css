@@ -27,6 +27,47 @@ body,
   pointer-events: none;
 }
 
+.nex-hud-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.nex-drag-handle {
+  pointer-events: auto;
+  width: 44px;
+  height: 13px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+
+.nex-drag-handle::after {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin: auto;
+  border-radius: 3px;
+  background: rgba(180, 180, 185, 0.65);
+}
+
+.nex-drag-handle:hover::after { background: #fff; }
+.nex-drag-handle:active { cursor: grabbing; }
+
+.nex-simple-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0 8px;
+  border-radius: 50%;
+  background: #aaa;
+}
+.is-listening .nex-simple-dot { background: #f28b54; }
+.nex-hud-pill.is-simple { transition: none; animation: none; }
+.nex-hud-pill.is-simple .nex-hud-phase { animation: none; }
+
 /* Refined Floating Voice Pill (#08080a obsidian glass + elastic Dynamic Island morph) */
 .nex-hud-pill {
   position: relative;

@@ -7,6 +7,8 @@ mod transcribe;
 mod dictionary;
 mod polish;
 mod wakeword;
+#[cfg(target_os = "macos")]
+mod microphone_permission;
 
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -172,6 +174,9 @@ fn sync_wake_settings_to_audio(state: &AppState) {
 }
 
 fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    if microphone_permission_status() != "authorized" {
+        return Err("Permita o acesso ao microfone nos Ajustes do Nex Voice.".into());
+    }
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let profile = load_wake_profile();
 
@@ -244,11 +249,26 @@ fn position_overlay_bottom_center(app: &AppHandle) {
     let Some(win) = app.get_webview_window("overlay") else {
         return;
     };
-    if let Ok(Some(monitor)) = win.primary_monitor() {
+    let saved = app.state::<AppState>().settings.lock().ok().and_then(|s| s.overlay_position);
+    if let (Some((x, y)), Ok(size), Ok(monitors)) = (saved, win.outer_size(), win.available_monitors()) {
+        let center_x = x as i64 + size.width as i64 / 2;
+        let bottom_y = y as i64 + size.height as i64 - 20;
+        if monitors.iter().any(|m| {
+            let p = m.position();
+            let s = m.size();
+            center_x >= p.x as i64 && center_x < p.x as i64 + s.width as i64
+                && bottom_y >= p.y as i64 && bottom_y < p.y as i64 + s.height as i64
+        }) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+            let _ = win.set_ignore_cursor_events(true);
+            return;
+        }
+    }
+    if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
         let work = monitor.work_area();
-        let scale = monitor.scale_factor();
-        let w = (520.0 * scale) as i32;
-        let h = (260.0 * scale) as i32;
+        let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
+        let w = size.width as i32;
+        let h = size.height as i32;
         let x = work.position.x + (work.size.width as i32 - w) / 2;
         let y = work.position.y + work.size.height as i32 - h;
         let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -703,8 +723,9 @@ async fn finish_listening(app: AppHandle) {
 
             let expected = active.expected_window.clone();
             let clean_paste = clean.clone();
+            let paste_app = app.clone();
             let paste_res = tokio::task::spawn_blocking(move || {
-                paste_text_safely(&clean_paste, mode, expected.as_deref())
+                paste_text_safely(&paste_app, &clean_paste, mode, expected.as_deref())
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -1092,6 +1113,38 @@ fn get_microphones(app: AppHandle, state: State<'_, AppState>) -> Vec<MicInfo> {
 }
 
 #[tauri::command]
+fn microphone_permission_status() -> &'static str {
+    #[cfg(target_os = "macos")]
+    { return microphone_permission::status(); }
+    #[cfg(not(target_os = "macos"))]
+    { "authorized" }
+}
+
+#[tauri::command]
+async fn request_microphone_permission(app: AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    let status = microphone_permission::request().await;
+    #[cfg(not(target_os = "macos"))]
+    let status = "authorized";
+    if status == "authorized" {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            start_or_restart_audio(&app, &state)
+        }).await.map_err(|e| e.to_string())??;
+    }
+    Ok(status.to_string())
+}
+
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn save_api_key(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1173,6 +1226,13 @@ fn overlay_contains_cursor(app: AppHandle, left: f64, top: f64, right: f64, bott
     let x = (cursor.x - origin.x as f64) / scale;
     let y = (cursor.y - origin.y as f64) / scale;
     x >= left && x <= right && y >= top && y <= bottom
+}
+
+#[tauri::command]
+fn save_overlay_position(state: State<'_, AppState>, x: i32, y: i32) -> Result<(), String> {
+    let mut settings = state.settings.lock().map_err(|_| "Lock error".to_string())?;
+    settings.overlay_position = Some((x, y));
+    save_settings(&settings)
 }
 
 #[tauri::command]
@@ -1258,7 +1318,8 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
             let txt = dictionary::apply(&polished, &settings.dictionary);
             let mode = settings.paste_mode;
             let txt_c = txt.clone();
-            let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&txt_c, mode, expected_window.as_deref()))
+            let paste_app = app.clone();
+            let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&paste_app, &txt_c, mode, expected_window.as_deref()))
                 .await.unwrap_or_else(|e| Err(e.to_string()));
             if let Err(err) = paste_result {
                 emit_ui(&app, VoiceUiEvent { phase: "error".into(), status: err, preview: String::new(), countdown: 0.0, latency_ms: None, engine: None, can_retry: false });
@@ -1409,11 +1470,20 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            rebuild_tray_menu(&handle, &state);
-
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
-            let _ = start_or_restart_audio(&handle, &state);
+            let tray_app = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = tray_app.state::<AppState>();
+                rebuild_tray_menu(&tray_app, &state);
+            });
+            let audio_app = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if microphone_permission_status() == "authorized" {
+                    let state = audio_app.state::<AppState>();
+                    let _ = start_or_restart_audio(&audio_app, &state);
+                }
+            });
 
             if !settings.onboarding_done {
                 open_settings_window(&handle);
@@ -1426,6 +1496,9 @@ pub fn run() {
             update_settings,
             get_engine_status,
             get_microphones,
+            microphone_permission_status,
+            request_microphone_permission,
+            open_microphone_settings,
             save_api_key,
             login_chatgpt,
             logout_chatgpt,
@@ -1434,6 +1507,7 @@ pub fn run() {
             cancel_wake_training,
             clear_wake_profile,
             overlay_contains_cursor,
+            save_overlay_position,
             cancel_listening,
             retry_last,
             open_settings,
