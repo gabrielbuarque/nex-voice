@@ -48,6 +48,10 @@ pub struct NexSettings {
     pub silence_delay_ms: u64,
     pub sounds: bool,
     pub show_standby_pill: bool,
+    #[serde(default)]
+    pub overlay_style: OverlayStyle,
+    #[serde(default)]
+    pub overlay_position: Option<(i32, i32)>,
     pub hotkey: String,
     pub onboarding_done: bool,
     #[serde(default = "default_true")]
@@ -66,6 +70,29 @@ pub struct NexSettings {
     pub writing_style: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum OverlayStyle {
+    Pill,
+    #[default]
+    DynamicIsland,
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_keep_the_existing_overlay_style() {
+        let mut saved = serde_json::to_value(NexSettings::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("overlayStyle");
+        saved.as_object_mut().unwrap().remove("overlayPosition");
+        let loaded: NexSettings = serde_json::from_value(saved).unwrap();
+        assert!(matches!(loaded.overlay_style, OverlayStyle::DynamicIsland));
+        assert!(loaded.overlay_position.is_none());
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -80,6 +107,8 @@ impl Default for NexSettings {
             silence_delay_ms: 1500,
             sounds: true,
             show_standby_pill: true,
+            overlay_style: OverlayStyle::default(),
+            overlay_position: None,
             hotkey: "Alt+Space".to_string(),
             onboarding_done: false,
             wake_word_enabled: true,
@@ -103,6 +132,8 @@ pub struct SettingsPatch {
     pub silence_delay_ms: Option<u64>,
     pub sounds: Option<bool>,
     pub show_standby_pill: Option<bool>,
+    pub overlay_style: Option<OverlayStyle>,
+    pub overlay_position: Option<(i32, i32)>,
     pub hotkey: Option<String>,
     pub onboarding_done: Option<bool>,
     pub wake_word_enabled: Option<bool>,
@@ -115,6 +146,8 @@ pub struct SettingsPatch {
 
 impl NexSettings {
     pub fn apply_patch(&mut self, patch: SettingsPatch) {
+        if let Some(v) = patch.overlay_style { self.overlay_style = v; }
+        if let Some(v) = patch.overlay_position { self.overlay_position = Some(v); }
         if let Some(v) = patch.smart_format_enabled { self.smart_format_enabled = v; }
         if let Some(v) = patch.writing_style { self.writing_style = v.chars().take(6000).collect(); }
         if let Some(entries) = patch.dictionary {

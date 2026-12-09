@@ -975,6 +975,13 @@ export function SettingsApp() {
                   </div>
                 </div>
                 <div className="nx-row">
+                  <span className="nx-row-title">Aparência da pílula</span>
+                  <div className="nx-seg">
+                    <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "pill" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "pill" })}>Pílula</button>
+                    <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "dynamic-island" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "dynamic-island" })}>Dynamic Island</button>
+                  </div>
+                </div>
+                <div className="nx-row">
                   <span className="nx-row-title">Pílula em standby</span>
                   <Switch
                     checked={settings.showStandbyPill}

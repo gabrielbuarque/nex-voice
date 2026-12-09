@@ -249,11 +249,26 @@ fn position_overlay_bottom_center(app: &AppHandle) {
     let Some(win) = app.get_webview_window("overlay") else {
         return;
     };
-    if let Ok(Some(monitor)) = win.primary_monitor() {
+    let saved = app.state::<AppState>().settings.lock().ok().and_then(|s| s.overlay_position);
+    if let (Some((x, y)), Ok(size), Ok(monitors)) = (saved, win.outer_size(), win.available_monitors()) {
+        let center_x = x as i64 + size.width as i64 / 2;
+        let bottom_y = y as i64 + size.height as i64 - 20;
+        if monitors.iter().any(|m| {
+            let p = m.position();
+            let s = m.size();
+            center_x >= p.x as i64 && center_x < p.x as i64 + s.width as i64
+                && bottom_y >= p.y as i64 && bottom_y < p.y as i64 + s.height as i64
+        }) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+            let _ = win.set_ignore_cursor_events(true);
+            return;
+        }
+    }
+    if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
         let work = monitor.work_area();
-        let scale = monitor.scale_factor();
-        let w = (520.0 * scale) as i32;
-        let h = (260.0 * scale) as i32;
+        let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
+        let w = size.width as i32;
+        let h = size.height as i32;
         let x = work.position.x + (work.size.width as i32 - w) / 2;
         let y = work.position.y + work.size.height as i32 - h;
         let _ = win.set_position(PhysicalPosition::new(x, y));

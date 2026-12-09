@@ -15,6 +15,8 @@ export interface NexSettings {
   silenceDelayMs: number;
   sounds: boolean;
   showStandbyPill: boolean;
+  overlayStyle: "pill" | "dynamic-island";
+  overlayPosition: [number, number] | null;
   hotkey: string;
   onboardingDone: boolean;
   wakeWordEnabled: boolean;
