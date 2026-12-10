@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "title": "Nex Voice v2: Refino",
+  "kind": "prototype",
+  "description": "Design girando em torno da pílula aprovada: mesmo #050505 e Jarvis Core em todo o app, ilha dinâmica de PC no topo da tela, mais respiro e cantos redondos.",
+  "artboards": [
+    {
+      "id": "hub-home",
+      "title": "Início",
+      "file": "hub-home.html",
+      "width": 1040,
+      "height": 720,
+      "group": "Hub"
+    },
+    {
+      "id": "hub-mic",
+      "title": "Microfone",
+      "file": "hub-mic.html",
+      "width": 1040,
+      "height": 720,
+      "group": "Hub"
+    },
+    {
+      "id": "hub-voice",
+      "title": "Fluxo de voz",
+      "file": "hub-voice.html",
+      "width": 1040,
+      "height": 720,
+      "group": "Hub"
+    },
+    {
+      "id": "hub-dictionary",
+      "title": "Dicionário",
+      "file": "hub-dictionary.html",
+      "width": 1040,
+      "height": 720,
+      "group": "Hub"
+    },
+    {
+      "id": "hub-engines",
+      "title": "Motores",
+      "file": "hub-engines.html",
+      "width": 1040,
+      "height": 720,
+      "group": "Hub"
+    },
+    {
+      "id": "island",
+      "title": "Ilha dinâmica (PC)",
+      "file": "island.html",
+      "width": 1040,
+      "height": 640,
+      "group": "Pílula e identidade"
+    },
+    {
+      "id": "pill",
+      "title": "Pílula: estados",
+      "file": "pill.html",
+      "width": 1040,
+      "height": 520,
+      "group": "Pílula e identidade"
+    },
+    {
+      "id": "icon",
+      "title": "Ícone e favicon",
+      "file": "icon.html",
+      "width": 1040,
+      "height": 640,
+      "group": "Pílula e identidade"
+    }
+  ]
+}

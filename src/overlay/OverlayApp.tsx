@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { playChime } from "../lib/chimes";
 import { JarvisCore, type VoicePhase } from "../lib/jarvis-core";
 import { nexApi, type NexSettings, type TrainingEvent } from "../lib/tauri-api";
+import { flyOrb } from "./fly";
 
 const TRAINING_VARIATIONS = [
   { phrase: "“Oi Nex”", style: "fale no seu tom normal" },
@@ -45,8 +45,6 @@ export function OverlayApp() {
   const soundsRef = useRef(true);
   soundsRef.current = settings?.sounds ?? true;
   const prevPhaseRef = useRef<VoicePhase>("standby");
-  const draggingRef = useRef(false);
-  const dragTimerRef = useRef<number | undefined>(undefined);
 
   const levelRef = useRef(0);
   const binsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(32));
@@ -99,13 +97,13 @@ export function OverlayApp() {
     let inFlight = false;
     let interactive = false;
     const timer = window.setInterval(async () => {
-      if (inFlight || draggingRef.current) return;
+      if (inFlight) return;
       inFlight = true;
       try {
         const element = document.querySelector(".nex-train-card, .nex-hud-container");
         const r = element?.getBoundingClientRect();
         const inside = r ? await nexApi.overlayContainsCursor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }) : false;
-        if (!disposed && !draggingRef.current && inside !== interactive) {
+        if (!disposed && inside !== interactive) {
           await nexApi.setOverlayInteractive(inside);
           interactive = inside;
         }
@@ -116,17 +114,41 @@ export function OverlayApp() {
     return () => { disposed = true; window.clearInterval(timer); void nexApi.setOverlayInteractive(false); };
   }, []);
 
+  // Uma bolinha sai do núcleo Jarvis até o campo de texto; o Rust só cola quando ela pousa (fly_landed).
+  const flyingRef = useRef(false);
   useEffect(() => {
-    let timer: number | undefined;
-    const unlisten = getCurrentWindow().onMoved(({ payload }) => {
-      window.clearTimeout(timer);
-      window.clearTimeout(dragTimerRef.current);
-      dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
-      timer = window.setTimeout(() => {
-        void nexApi.saveOverlayPosition(payload.x, payload.y);
-      }, 500);
+    const unlisten = nexApi.onFly(async () => {
+      let landed = false;
+      const land = () => {
+        if (landed) return;
+        landed = true;
+        void nexApi.flyLanded();
+      };
+      if (flyingRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        land();
+        return;
+      }
+      flyingRef.current = true;
+      try {
+        const target = await nexApi.flyPrepare();
+        if (!target?.onScreen) return;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const core = document.querySelector(".nex-hud-inner canvas")?.getBoundingClientRect();
+        const from = core
+          ? { x: core.left + core.width / 2, y: core.top + core.height / 2 }
+          : { x: window.innerWidth / 2, y: 17 };
+        await flyOrb(from, { x: target.x, y: target.y }, (v) => {
+          levelRef.current = Math.max(levelRef.current, v);
+        }, land);
+      } catch (error) {
+        console.error("Fly animation failed", error);
+      } finally {
+        land();
+        flyingRef.current = false;
+        void nexApi.flyFinish();
+      }
     });
-    return () => { window.clearTimeout(timer); window.clearTimeout(dragTimerRef.current); void unlisten.then((fn) => fn()); };
+    return () => { void unlisten.then((fn) => fn()); };
   }, []);
 
   // Dynamic Island smooth width morphing
@@ -198,13 +220,14 @@ export function OverlayApp() {
 
   const isStandby = phase === "standby";
   const hasActions = phase === "listening" || phase === "error";
+  const twoRow = (phase === "listening" || phase === "sent") && preview.length > 0;
   const wakeReady = Boolean(settings?.wakeWordEnabled && (settings?.wakeProfileSamples ?? 0) > 0);
 
   return (
     <div className="nex-stage">
       <div className="nex-hud-container">
       <div
-        className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}
+        className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}${twoRow ? " is-two" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}
         style={pillWidth ? { width: pillWidth } : undefined}
         onClick={isStandby ? () => void nexApi.toggleListening() : undefined}
         onContextMenu={(e) => {
@@ -219,6 +242,20 @@ export function OverlayApp() {
             : undefined
         }
       >
+        {twoRow ? (
+        <div className="nex-hud-inner is-two" ref={innerRef}>
+          <div className="nex-island-head">
+            {phase === "sent" ? <CheckIcon /> : <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={24} />}
+            <span className="nex-island-label">{phase === "listening" ? "Ouvindo" : `${status}${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`}</span>
+            {phase === "listening" && (
+              <div className="nex-hud-actions">
+                <button type="button" className="nex-hud-close" onClick={(e) => { e.stopPropagation(); void nexApi.cancelListening(); }} aria-label="Cancelar"><CloseIcon /></button>
+              </div>
+            )}
+          </div>
+          <p className="nex-island-text">{preview}</p>
+        </div>
+        ) : (
         <div className="nex-hud-inner" ref={innerRef}>
           {phase === "sent" ? (
             <CheckIcon />
@@ -233,12 +270,15 @@ export function OverlayApp() {
               <span className="nex-hud-standby-label">Oi Nex</span>
             ) : (
               <div className="nex-hud-body">
-                <p className={"nex-hud-caption" + (!preview && phase !== "error" ? " is-placeholder" : "")}>
+                {phase === "listening" && (
+                  <span className="nex-eq" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+                )}
+                <p className={"nex-hud-caption" + (!preview && phase !== "error" && phase !== "listening" ? " is-placeholder" : "")}>
                   {phase === "error" || (phase === "sent" && status.startsWith("Enviado sem revisão"))
                     ? status
                     : preview ||
                       (phase === "listening"
-                        ? "Ouvindo…"
+                        ? "Ouvindo"
                         : phase === "transcribing"
                           ? "Transcrevendo…"
                           : phase === "sent"
@@ -293,19 +333,12 @@ export function OverlayApp() {
             )}
           </div>
         </div>
+        )}
 
         {phase === "listening" && countdown > 0.03 && (
           <div className="nex-hud-progress" style={{ width: `${Math.round(countdown * 100)}%` }} />
         )}
       </div>
-      <button type="button" className="nex-drag-handle" aria-label="Arrastar pílula" title="Arrastar pílula" onMouseDown={(event) => {
-        if (event.button === 0) {
-          draggingRef.current = true;
-          window.clearTimeout(dragTimerRef.current);
-          dragTimerRef.current = window.setTimeout(() => { draggingRef.current = false; }, 1000);
-          void getCurrentWindow().startDragging().catch(() => { draggingRef.current = false; });
-        }
-      }} />
       </div>
     </div>
   );

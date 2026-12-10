@@ -15,16 +15,16 @@ You own this codebase and evolve it cleanly. Prefer simple, verifiable, low-memo
 - `src-tauri/src/transcribe.rs` — Native `reqwest` multipart transcription for Groq (`whisper-large-v3-turbo`) and OpenAI Platform (`gpt-4o-mini-transcribe`) with 15s timeouts.
 - `src-tauri/src/paste.rs` — Native foreground window identity guard (Windows `GetForegroundWindow` / macOS frontmost PID) + `arboard` clipboard preservation + `enigo` `Ctrl+V` / `Cmd+V` (+ optional `Enter`). Refuses to auto-paste into a different window if focus changed while transcribing.
 - `src-tauri/src/lib.rs` — Tauri v2 windows (`overlay` non-focusable transparent pill + `settings` ElevenLabs Hub), System Tray with 1-click microphone submenu, global shortcut (`Alt+Space` / `⌥+Space`), session orchestration with Realtime → Groq fallback and retry.
-- `src/overlay/` — Ultra-lightweight React presentation for the `#050505` Dynamic Island pill + 520-particle `JarvisCore` Canvas (no browser mic/AudioContext capture).
+- `src/overlay/` — Ultra-lightweight React presentation for the `#050505` Dynamic Island + 520-particle `JarvisCore` Canvas (no browser mic/AudioContext capture).
 - `src/settings/` — ElevenLabs Light Editorial 3-step real-world Onboarding + 2-column Hub wired to Rust `cpal` mics & live 20-bar audio meter.
 
 ## Non-negotiable invariants
 
 1. **Secrets stay strictly in Rust + OS `keyring`.** Frontend never receives raw bearer tokens or API keys, and secrets are never persisted in plaintext.
 2. **Never steal focus from the active app.** The `overlay` window stays `focus: false` and click-through outside the pill.
-3. **Never paste into the wrong window.** Capture foreground window identity at start of speech and verify before injecting keystrokes.
+3. **Paste into the field focused when the dictation ends** (like Wispr Flow), even if the user moved while speaking. If no window can receive it (desktop, taskbar), only copy to the clipboard and say so. Never write outside the focused window.
 4. **Never write to `~/.codex/auth.json`.** Strictly read-only.
-5. **Follow `DESIGN.md`** as the user-provided Superwhisper design reference for future design work. Preserve the approved floating pill; its previous design is documented in `DESIGN-pill-approved.md`. The existing UI has not yet been redesigned to match the new reference.
+5. **Design v2:** one black (`#050505`, the pill's) across the whole app, corner scale window 24 / card 18 / field 12 / controls in pill shape, orange `#f28b54` only for voice energy. The overlay is a PC "Dynamic Island" flush with the top edge of the screen (flat top, rounded bottom, inverted corners), 520x260 window, fixed (not draggable). The prototype lives in `design/nex-voice-v2/`; `DESIGN-pill-approved.md` documents the original pill.
 
 ## Commands
 

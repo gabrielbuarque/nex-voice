@@ -1,0 +1,51 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Ilha</title><link rel="icon" href="favicon.svg"><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="tweaks.css"><style>
+body{overflow:hidden}
+.desk{height:100%;position:relative;background:radial-gradient(120% 90% at 20% 0%,#2a3f66 0%,#101a2e 45%,#07090f 100%)}
+.bar{position:absolute;left:0;right:0;top:0;height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:12px;color:rgba(255,255,255,.7)}
+.win{position:absolute;left:120px;right:120px;top:150px;bottom:100px;border-radius:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);padding:28px;color:rgba(255,255,255,.55);font-size:14px;line-height:1.7}
+/* Colada no topo, como o notch do Mac: topo reto, só a base arredondada, cresce para baixo */
+.isl{--ear:12px;position:absolute;left:50%;top:0;transform:translateX(-50%);background:#050505;width:176px;height:34px;border-radius:0 0 18px 18px;transition:width 460ms var(--ease),height 460ms var(--ease),border-radius 460ms var(--ease),box-shadow 400ms}
+.isl::before,.isl::after{content:"";position:absolute;top:0;width:var(--ear);height:var(--ear)}
+.isl::before{left:calc(var(--ear) * -1);background:radial-gradient(circle at 0 100%,transparent var(--ear),#050505 calc(var(--ear) + .5px))}
+.isl::after{right:calc(var(--ear) * -1);background:radial-gradient(circle at 100% 100%,transparent var(--ear),#050505 calc(var(--ear) + .5px))}
+.isl.live{box-shadow:0 14px 36px -14px rgba(242,139,84,.45)}.isl.ok{box-shadow:0 14px 36px -14px rgba(60,207,106,.4)}.isl.bad{box-shadow:0 14px 36px -14px rgba(242,112,107,.4)}
+.clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
+.ii{display:flex;flex-direction:column;gap:12px;padding:10px 22px 20px;animation:in 360ms var(--ease)}@keyframes in{from{opacity:0;transform:translateY(-4px)}}
+.ii.r1{flex-direction:row;align-items:center;gap:10px;padding:0 16px;height:100%}
+.top{display:flex;align-items:center;gap:10px;height:24px}.sp{flex:1}
+.txt{font-size:13.5px;line-height:1.5;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.txt em{color:var(--muted);font-style:normal}
+.acts{display:flex;gap:8px}.pr.g{background:rgba(255,255,255,.1);color:#fff}
+.prog{position:absolute;left:0;bottom:0;height:2px;background:rgba(255,255,255,.8);animation:pg 4s linear forwards}@keyframes pg{from{width:0}to{width:100%}}
+.dots{display:flex;gap:6px}.dots i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.18)}.dots i.on{background:var(--accent)}
+.ctl{white-space:nowrap;position:absolute;left:50%;bottom:28px;transform:translateX(-50%)}
+</style></head><body><div class="desk" data-dc-id="island-desktop">
+<div class="bar"><span>Segunda, 9 dez</span><span>20:04</span></div>
+<div class="win">Reunião com o time às três.<br><span style="opacity:.6">O texto cai aqui, onde o cursor estiver.</span></div>
+<div class="isl" id="isl" data-dc-id="island"><div class="clip" id="clip"></div></div>
+<div class="seg ctl" id="ctl" data-dc-id="island-controls"></div></div>
+<script src="jarvis-core.js"></script><script>
+var X = "<svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><path d=\"M2 2l8 8M10 2l-8 8\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\"/></svg>", EQ = "<span class=\"eq\"><i></i><i></i><i></i><i></i><i></i></span>";
+function cv(ph, z) { return '<canvas data-jarvis data-size="' + (z || 24) + '" data-phase="' + ph + '" data-autospeak="' + (ph === 'listening') + '" data-palette="' + (ph === 'error' ? 'error' : ph === 'sent' ? 'sent' : 'obsidian') + '"></canvas>'; }
+function box(w, inner, cls) { return '<div class="ii ' + (cls || '') + '" style="width:' + w + 'px">' + inner + '</div>'; }
+var S = {
+  standby: { w: 118, h: 30, r: '0 0 15px 15px', c: '', html: box(118, cv('standby', 18) + '<span class="pt">Oi Nex</span>', 'r1') },
+  listening: { w: 400, h: 92, r: '0 0 28px 28px', c: 'live', html: box(400, '<div class="top">' + cv('listening') + EQ + '<span class="pt">Ouvindo</span><span class="sp"></span><button class="px">' + X + '</button></div><div class="txt">Manda o link antes da reunião<em> e confirma…</em></div>') },
+  transcribing: { w: 210, h: 34, r: '0 0 17px 17px', c: 'live', html: box(210, cv('transcribing') + '<span class="pt mut">Transcrevendo…</span>', 'r1') },
+  sent: { w: 420, h: 136, r: '0 0 28px 28px', c: 'ok', html: box(420, '<div class="top">' + cv('sent') + '<span class="pt">Colado · 238ms</span><span class="sp"></span><button class="px">' + X + '</button></div><div class="txt">Manda o link antes da reunião e confirma o horário.</div><div class="acts"><button class="pr">Copiar</button><button class="pr g">Desfazer</button></div>') + '<span class="prog"></span>' },
+  treino: { w: 340, h: 88, r: '0 0 26px 26px', c: 'live', html: box(340, '<div class="top">' + cv('listening') + '<span class="pt">Diga “Oi Nex”</span><span class="sp"></span><span class="pt mut">3 de 5</span></div><div class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>') },
+  erro: { w: 310, h: 34, r: '0 0 17px 17px', c: 'bad', html: box(310, cv('error') + '<span class="pt">Sem conexão</span><span class="sp"></span><button class="pr">Tentar</button><button class="px">' + X + '</button>', 'r1') }
+};
+var names = { standby: 'Standby', listening: 'Ouvindo', transcribing: 'Transcrevendo', sent: 'Resultado', treino: 'Treino 5x', erro: 'Erro' };
+var isl = document.getElementById('isl'), clip = document.getElementById('clip'), ctl = document.getElementById('ctl'), cur = 'standby', timer;
+function go(k) {
+  cur = k; var s = S[k];
+  isl.className = 'isl ' + s.c; isl.style.width = s.w + 'px'; isl.style.height = s.h + 'px'; isl.style.borderRadius = s.r;
+  clip.innerHTML = s.html;
+  clip.querySelectorAll('canvas[data-jarvis]').forEach(function (c) { NexJarvis.mountJarvis(c); });
+  ctl.innerHTML = Object.keys(S).map(function (n) { return '<a href="#" class="' + (n === k ? 'on' : '') + '" data-k="' + n + '">' + names[n] + '</a>'; }).join('');
+  ctl.querySelectorAll('a').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); clearInterval(timer); go(a.dataset.k); }; });
+}
+go('listening');
+var ks = Object.keys(S);
+timer = setInterval(function () { go(ks[(ks.indexOf(cur) + 1) % ks.length]); }, 3600);
+</script></body></html>

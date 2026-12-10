@@ -8,36 +8,39 @@
 :root {
   color-scheme: dark;
 
-  --shell-bg: #18181a;
-  --pane-bg: #111113;
-  --card-bg: #171719;
-  --card-elevated: #1e1e21;
-  --hover-bg: #232327;
-  --active-nav: #26262a;
-  --input-bg: #141416;
+  /* Um preto só: o da pílula (#050505) */
+  --shell-bg: #050505;
+  --pane-bg: #0b0b0a;
+  --card-bg: #0f0f0e;
+  --card-elevated: #161614;
+  --hover-bg: rgba(255, 255, 255, 0.05);
+  --active-nav: #161614;
+  --input-bg: #050505;
 
-  --ink-primary: #f5f5f7;
-  --ink-secondary: #b4b6bc;
-  --ink-muted: #7d8087;
-  --ink-faint: #555860;
+  --ink-primary: #f2f0ea;
+  --ink-secondary: rgba(242, 240, 234, 0.72);
+  --ink-muted: #8b8982;
+  --ink-faint: #5c5b56;
 
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-mid: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-mid: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
 
   --accent: #f28b54;
   --accent-hi: #ffab78;
-  --accent-soft: rgba(242, 139, 84, 0.11);
+  --accent-soft: rgba(242, 139, 84, 0.12);
   --accent-border: rgba(242, 139, 84, 0.45);
-  --ok: #27c93f;
-  --danger: #f87171;
+  --ok: #3ccf6a;
+  --danger: #f2706b;
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 
-  --radius-pane: 12px;
-  --radius-card: 11px;
-  --radius-btn: 8px;
+  /* Escala de cantos: janela 24, card 18, campo 12, controles em pílula */
+  --radius-pane: 24px;
+  --radius-card: 18px;
+  --radius-btn: 12px;
   --radius-pill: 9999px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -991,6 +994,61 @@ textarea {
   flex: 1;
   min-width: 0;
 }
+
+/* ============================================================
+   v2: respiro, cantos redondos, hierarquia de botões
+   ============================================================ */
+.nx-display, .nx-heading { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.015em; }
+.nx-display { font-size: 40px; line-height: 1.08; }
+.nx-heading { font-size: 36px; line-height: 1.1; }
+.nx-section-label { font-size: 12px; letter-spacing: 0.02em; text-transform: none; font-weight: 500; }
+.nx-kbd { border-radius: 8px; padding: 3px 9px; font-family: var(--font-sans); font-size: 12px; font-weight: 500; }
+
+.nx-btn { height: 38px; padding: 0 18px; border-radius: var(--radius-pill); font-size: 13px; }
+.nx-btn.is-sm { height: 32px; padding: 0 15px; font-size: 12.5px; }
+.nx-btn.is-primary { background: #ffffff; border-color: #ffffff; color: #050505; }
+.nx-input, .nx-select { height: 40px; padding: 0 14px; border-radius: var(--radius-btn); font-size: 13px; }
+.nx-input:focus { box-shadow: 0 0 0 4px var(--accent-soft); }
+.nx-seg { padding: 4px; border-radius: var(--radius-pill); background: var(--shell-bg); }
+.nx-seg-btn { padding: 6px 14px; border-radius: var(--radius-pill); font-size: 12.5px; }
+.nx-seg-btn.is-selected { background: var(--card-elevated); color: var(--ink-primary); box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.nx-switch { width: 44px; height: 26px; }
+.nx-switch::after { width: 20px; height: 20px; background: var(--ink-muted); }
+.nx-switch.is-on::after { transform: translateX(18px); background: #050505; }
+
+/* Linhas com respiro e divisor alinhado ao conteúdo (não toca a borda arredondada) */
+.nx-list > * { position: relative; }
+.nx-list > * + *::before { content: ""; position: absolute; top: 0; left: 24px; right: 24px; height: 1px; background: var(--border-subtle); }
+.nx-row, .nx-mic-row, .nx-rule-row { padding: 16px 24px; border-top: 0; }
+.nx-dict-row { padding: 16px 24px; border-top: 0; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 16px; }
+.nx-copy-btn, .nx-remove-btn { border-radius: var(--radius-pill); padding: 5px 12px; font-size: 12px; }
+.nx-row-title, .nx-mic-name { font-size: 14px; }
+
+.nx-hotkey-banner, .nx-rail, .nx-add-bar, .nx-meter { padding: 18px 20px; }
+.nx-rail { padding: 22px 20px; gap: 18px; }
+.nx-home-grid { grid-template-columns: minmax(0, 1fr) 188px; gap: 20px; }
+.nx-meter-bar { border-radius: 4px; }
+
+/* Hub */
+.nx-hub { grid-template-columns: 216px minmax(0, 1fr); padding: 10px 10px 10px 0; }
+.nx-sidebar { padding: 18px 12px 12px 16px; }
+.nx-sidebar-brand { padding: 4px 12px 22px; }
+.nx-nav { gap: 4px; }
+.nx-nav-btn { height: 42px; padding: 0 14px; gap: 12px; border-radius: var(--radius-btn); font-size: 13.5px; color: var(--ink-muted); }
+.nx-nav-btn:hover { background: rgba(255, 255, 255, 0.04); color: var(--ink-primary); }
+.nx-nav-btn.is-active { background: var(--active-nav); box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.nx-nav-btn.is-active .nx-nav-icon { color: var(--accent); }
+.nx-nav-icon { width: 18px; height: 18px; }
+.nx-sidebar-foot { border-top: 0; }
+.nx-pane { border-radius: var(--radius-pane); }
+.nx-pane-inner { max-width: 680px; padding: 44px 40px 48px; gap: 22px; }
+.nx-pane-inner.is-wide { max-width: 760px; }
+.nx-page-head { align-items: flex-end; margin-bottom: 6px; }
+
+/* Onboarding */
+.nx-onboard-wrap { padding: 10px; }
+.nx-onboard-frame { padding: 28px 40px; }
+.nx-train-card, .nx-dict-box, .nx-summary-cell { border-radius: var(--radius-card); }
 
 ::-webkit-scrollbar {
   width: 6px;
