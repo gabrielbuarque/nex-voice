@@ -123,6 +123,7 @@ impl AppState {
 }
 
 fn emit_ui(app: &AppHandle, ev: VoiceUiEvent) {
+    position_overlay_bottom_center(app);
     let _ = app.emit("voice:state", ev);
 }
 
@@ -284,13 +285,16 @@ fn position_overlay_bottom_center(app: &AppHandle) {
         return;
     };
     let placement = app.state::<AppState>().settings.lock().map(|s| s.overlay_placement).unwrap_or_default();
-    if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+    // Follow the cursor's monitor: with several displays the window's own monitor is stale after the first placement.
+    let cursor_monitor = app.cursor_position().ok().and_then(|c| app.monitor_from_point(c.x, c.y).ok().flatten());
+    if let Some(monitor) = cursor_monitor.or_else(|| win.current_monitor().ok().flatten()).or_else(|| win.primary_monitor().ok().flatten()) {
         let work = monitor.work_area();
         let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
         let (x, y) = overlay_origin(placement, (work.position.x, work.position.y, work.size.width as i32, work.size.height as i32), (size.width as i32, size.height as i32));
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+        if win.outer_position().map(|p| (p.x, p.y)).ok() != Some((x, y)) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
     }
-    let _ = win.set_ignore_cursor_events(true);
 }
 
 fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
@@ -1442,6 +1446,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let state = app.state::<AppState>();
 
+            if let Some(win) = app.get_webview_window("overlay") { let _ = win.set_ignore_cursor_events(true); }
             position_overlay_bottom_center(&handle);
 
             if let Some(settings_win) = app.get_webview_window("settings") {
