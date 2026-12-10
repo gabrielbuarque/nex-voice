@@ -8,6 +8,79 @@ use std::time::Duration;
 
 use crate::store::PasteMode;
 
+/// Ponto da tela (pixels físicos) onde o texto vai cair: o cursor de texto quando o app expõe,
+/// senão a janela em foco (centro, 70% da altura). `true` = ponto exato do cursor.
+/// shortcut: macOS ainda não tem alvo (sem Acessibilidade), o front usa o centro da tela.
+#[cfg(target_os = "windows")]
+pub fn foreground_anchor() -> Option<(i32, i32, bool)> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId, GUITHREADINFO,
+    };
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let tid = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(tid, &mut info) != 0 && !info.hwndCaret.is_null() && info.rcCaret.bottom > info.rcCaret.top {
+            let mut pt = POINT { x: info.rcCaret.left, y: (info.rcCaret.top + info.rcCaret.bottom) / 2 };
+            if ClientToScreen(info.hwndCaret, &mut pt) != 0 {
+                return Some((pt.x, pt.y, true));
+            }
+        }
+        // Apps sem cursor exposto (Chrome, Electron): o mouse costuma estar no campo que o usuário clicou.
+        let mut cur: POINT = std::mem::zeroed();
+        if GetCursorPos(&mut cur) != 0 {
+            return Some((cur.x, cur.y, false));
+        }
+        let mut rc: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut rc) != 0 {
+            return Some(((rc.left + rc.right) / 2, rc.top + ((rc.bottom - rc.top) as f64 * 0.7) as i32, false));
+        }
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn foreground_anchor() -> Option<(i32, i32, bool)> {
+    None
+}
+
+/// Existe uma janela de verdade em foco para receber o Ctrl+V? Área de trabalho e barra de tarefas não contam.
+/// shortcut: não vê se há um campo de texto editável dentro da janela (precisaria de UI Automation).
+pub fn has_paste_target() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        !matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}
+
+/// Resultado da entrega: colou no campo em foco, ou só deixou o texto na área de transferência.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteOutcome {
+    Pasted,
+    Copied,
+}
+
 /// Captures a lightweight identifier for the currently focused OS window
 /// so we never paste/send text into a different app if the user switches focus.
 pub fn current_foreground_window_id() -> Option<String> {
@@ -46,21 +119,20 @@ pub fn current_foreground_window_id() -> Option<String> {
     }
 }
 
-/// Safely injects dictated text into the target window.
-/// Verifies foreground window still matches `expected_window` before pasting.
+/// Injects dictated text into whatever window is focused NOW (the end of the dictation, like Wispr Flow),
+/// even if the user moved to another field while speaking. With no window to paste into
+/// (desktop, taskbar) it only copies, so the user can paste manually.
 /// Always restores previous clipboard text cleanly afterward.
 pub fn paste_text_safely(
     app: &tauri::AppHandle,
     text: &str,
     mode: PasteMode,
-    expected_window: Option<&str>,
-) -> Result<(), String> {
-    let current = current_foreground_window_id();
-    if expected_window.is_none() || current.as_deref() != expected_window {
-        if let Ok(mut cb) = Clipboard::new() {
-            let _ = cb.set_text(text.to_string());
-        }
-        return Err("Não foi possível confirmar a janela original — texto copiado para colar".to_string());
+    _expected_window: Option<&str>, // mantido por compatibilidade: o destino agora é o foco do final
+) -> Result<PasteOutcome, String> {
+    if !has_paste_target() {
+        let mut cb = Clipboard::new().map_err(|e| format!("Clipboard indisponível: {e}"))?;
+        cb.set_text(text.to_string()).map_err(|e| format!("Falha ao copiar texto: {e}"))?;
+        return Ok(PasteOutcome::Copied);
     }
 
     let mut clipboard = Clipboard::new().map_err(|e| format!("Clipboard indisponível: {e}"))?;
@@ -120,5 +192,5 @@ pub fn paste_text_safely(
         });
     }
 
-    paste_res
+    paste_res.map(|()| PasteOutcome::Pasted)
 }

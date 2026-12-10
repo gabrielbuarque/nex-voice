@@ -27,7 +27,7 @@ use crate::audio::{
 use crate::auth::{
     disconnect_chatgpt_oauth, get_chatgpt_status, start_chatgpt_oauth_login, ChatGptAuthStatus,
 };
-use crate::paste::{current_foreground_window_id, paste_text_safely};
+use crate::paste::{current_foreground_window_id, paste_text_safely, PasteOutcome};
 use crate::realtime::RealtimeSession;
 use crate::store::{
     get_secret, load_settings, load_wake_profile, save_settings, save_wake_profile, set_secret,
@@ -245,33 +245,15 @@ fn open_settings_window(app: &AppHandle) {
     }
 }
 
+// Ilha dinâmica: sempre colada no topo central do monitor (não segue posição salva).
 fn position_overlay_bottom_center(app: &AppHandle) {
     let Some(win) = app.get_webview_window("overlay") else {
         return;
     };
-    let saved = app.state::<AppState>().settings.lock().ok().and_then(|s| s.overlay_position);
-    if let (Some((x, y)), Ok(size), Ok(monitors)) = (saved, win.outer_size(), win.available_monitors()) {
-        let center_x = x as i64 + size.width as i64 / 2;
-        let bottom_y = y as i64 + size.height as i64 - 20;
-        if monitors.iter().any(|m| {
-            let p = m.position();
-            let s = m.size();
-            center_x >= p.x as i64 && center_x < p.x as i64 + s.width as i64
-                && bottom_y >= p.y as i64 && bottom_y < p.y as i64 + s.height as i64
-        }) {
-            let _ = win.set_position(PhysicalPosition::new(x, y));
-            let _ = win.set_ignore_cursor_events(true);
-            return;
-        }
-    }
     if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
-        let work = monitor.work_area();
         let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
-        let w = size.width as i32;
-        let h = size.height as i32;
-        let x = work.position.x + (work.size.width as i32 - w) / 2;
-        let y = work.position.y + work.size.height as i32 - h;
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+        let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
+        let _ = win.set_position(PhysicalPosition::new(x, monitor.position().y));
     }
     let _ = win.set_ignore_cursor_events(true);
 }
@@ -724,6 +706,7 @@ async fn finish_listening(app: AppHandle) {
             let expected = active.expected_window.clone();
             let clean_paste = clean.clone();
             let paste_app = app.clone();
+            wait_for_fly(&app).await;
             let paste_res = tokio::task::spawn_blocking(move || {
                 paste_text_safely(&paste_app, &clean_paste, mode, expected.as_deref())
             })
@@ -732,7 +715,7 @@ async fn finish_listening(app: AppHandle) {
 
             if let Ok(mut p) = state.processing.lock() { *p = false; }
             match paste_res {
-                Ok(()) => {
+                Ok(outcome) => {
                     if let Ok(mut f) = state.last_failed.lock() {
                         *f = None;
                     }
@@ -748,7 +731,11 @@ async fn finish_listening(app: AppHandle) {
                         &app,
                         VoiceUiEvent {
                             phase: "sent".into(),
-                            status: polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into()),
+                            status: if outcome == PasteOutcome::Copied {
+                                "Copiado, é só colar".into()
+                            } else {
+                                polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into())
+                            },
                             preview: clean,
                             countdown: 0.0,
                             latency_ms: Some(latency_ms),
@@ -1228,11 +1215,64 @@ fn overlay_contains_cursor(app: AppHandle, left: f64, top: f64, right: f64, bott
     x >= left && x <= right && y >= top && y <= bottom
 }
 
+// A colagem espera a bolinha pousar (o front avisa via fly_landed); 700ms de teto para nunca travar o ditado.
+static FLY_LAND: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+
+async fn wait_for_fly(app: &AppHandle) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if let Ok(mut slot) = FLY_LAND.lock() {
+        *slot = Some(tx);
+    }
+    let _ = app.emit("voice:fly", ());
+    let _ = tokio::time::timeout(Duration::from_millis(700), rx).await;
+}
+
 #[tauri::command]
-fn save_overlay_position(state: State<'_, AppState>, x: i32, y: i32) -> Result<(), String> {
-    let mut settings = state.settings.lock().map_err(|_| "Lock error".to_string())?;
-    settings.overlay_position = Some((x, y));
-    save_settings(&settings)
+fn fly_landed() {
+    if let Ok(mut slot) = FLY_LAND.lock() {
+        if let Some(tx) = slot.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlyTarget {
+    x: f64,
+    y: f64,
+    precise: bool,
+    on_screen: bool,
+}
+
+/// Cobre o monitor com o overlay (transparente) para as palavras poderem voar até o cursor.
+#[tauri::command]
+fn fly_prepare(app: AppHandle) -> Option<FlyTarget> {
+    let win = app.get_webview_window("overlay")?;
+    let monitor = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten())?;
+    let (mp, ms, scale) = (*monitor.position(), *monitor.size(), monitor.scale_factor());
+    let (ax, ay, precise) = paste::foreground_anchor()
+        .unwrap_or((mp.x + ms.width as i32 / 2, mp.y + (ms.height as f64 * 0.7) as i32, false));
+    let on_screen = paste::has_paste_target()
+        && ax >= mp.x && ax < mp.x + ms.width as i32 && ay >= mp.y && ay < mp.y + ms.height as i32;
+    if on_screen {
+        let _ = win.set_position(mp);
+        let _ = win.set_size(ms);
+        let _ = win.set_ignore_cursor_events(true);
+    }
+    Some(FlyTarget { x: (ax - mp.x) as f64 / scale, y: (ay - mp.y) as f64 / scale, precise, on_screen })
+}
+
+#[tauri::command]
+fn fly_finish(app: AppHandle) {
+    let Some(win) = app.get_webview_window("overlay") else { return };
+    let _ = win.set_size(tauri::LogicalSize::new(520.0, 260.0));
+    // outer_size pode estar defasado logo após set_size: calcula a largura direto.
+    if let Ok(Some(m)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+        let w = (520.0 * m.scale_factor()) as i32;
+        let _ = win.set_position(PhysicalPosition::new(m.position().x + (m.size().width as i32 - w) / 2, m.position().y));
+    }
+    let _ = win.set_ignore_cursor_events(true);
 }
 
 #[tauri::command]
@@ -1319,17 +1359,25 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
             let mode = settings.paste_mode;
             let txt_c = txt.clone();
             let paste_app = app.clone();
+            wait_for_fly(&app).await;
             let paste_result = tokio::task::spawn_blocking(move || paste_text_safely(&paste_app, &txt_c, mode, expected_window.as_deref()))
                 .await.unwrap_or_else(|e| Err(e.to_string()));
-            if let Err(err) = paste_result {
-                emit_ui(&app, VoiceUiEvent { phase: "error".into(), status: err, preview: String::new(), countdown: 0.0, latency_ms: None, engine: None, can_retry: false });
-                return Ok(());
-            }
+            let outcome = match paste_result {
+                Ok(o) => o,
+                Err(err) => {
+                    emit_ui(&app, VoiceUiEvent { phase: "error".into(), status: err, preview: String::new(), countdown: 0.0, latency_ms: None, engine: None, can_retry: false });
+                    return Ok(());
+                }
+            };
             emit_ui(
                 &app,
                 VoiceUiEvent {
                     phase: "sent".into(),
-                    status: polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into()),
+                    status: if outcome == PasteOutcome::Copied {
+                        "Copiado, é só colar".into()
+                    } else {
+                        polish_error.map(|e| format!("Enviado sem revisão: {e}")).unwrap_or_else(|| "Enviado".into())
+                    },
                     preview: txt,
                     countdown: 0.0,
                     latency_ms: Some(latency_ms),
@@ -1507,11 +1555,13 @@ pub fn run() {
             cancel_wake_training,
             clear_wake_profile,
             overlay_contains_cursor,
-            save_overlay_position,
             cancel_listening,
             retry_last,
             open_settings,
             hide_settings,
+            fly_prepare,
+            fly_finish,
+            fly_landed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nex Voice");
