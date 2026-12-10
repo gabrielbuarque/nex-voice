@@ -2,6 +2,25 @@
 
 All notable changes to Nex Voice are documented in this file.
 
+## [0.0.3] - 2026-12-09
+
+### Added
+- **Dynamic Island overlay**: the floating pill is now a PC dynamic island flush with the top edge of the screen (flat top, rounded bottom, inverted corners). It grows downward and shows live text on a second row.
+- **Send animation**: an orb leaves the Jarvis core and lands on the text field; the text appears on landing. Falls back to the mouse position when the app does not expose the text cursor, and is skipped with "reduce motion" or when the target is on another monitor.
+- **New app icon and favicon** (Jarvis Core), also regenerated for `.ico` / `.icns`.
+
+### Changed
+- **Design v2**: one black (`#050505`, the pill's) across the whole app, corner scale 24 / 18 / 12 with pill-shaped controls, Instrument Serif headings, inset row dividers and more breathing room. Prototype in `design/nex-voice-v2/`.
+- **Paste target**: text goes to the field focused when the dictation ends (like Wispr Flow), even if you moved while speaking. With no window to receive it (desktop, taskbar) it only copies and says "Copiado, é só colar". This replaces the old "same window as the start" guard.
+- The overlay is no longer draggable; it always sits at the top center.
+
+### Fixed
+- **Wake word training** dropped the quiet "Oi" (cut at 22% of peak), so some samples kept only "Nex" and short words like "não" could trigger it. The cut is now 10%, samples under 60% of the longest are discarded, and High sensitivity needs 2 template hits. Existing voice profiles should be retrained.
+
+### Known limits
+- macOS has no text-cursor target yet: the orb flies to the lower center of the screen.
+- The app cannot tell whether the focused window has an editable field; with none, the text stays on the clipboard.
+
 ## [0.0.2] - 2026-12-09
 
 ### Added
