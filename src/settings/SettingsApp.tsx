@@ -154,6 +154,11 @@ export function SettingsApp() {
   const [authError, setAuthError] = useState("");
   const [micError, setMicError] = useState("");
   const [fnEnabled, setFnEnabled] = useState(false);
+  const [accessOk, setAccessOk] = useState(true);
+  // Teste ao vivo do microfone: "ouvindo" / "não deu certo" + ação de correção.
+  const [micCheck, setMicCheck] = useState<{ state: "wait" | "ok" | "fail"; msg: string; fix: "restart" | "reset" | null }>({ state: "wait", msg: "Fale algo para testar o microfone…", fix: null });
+  const heardRef = useRef(false);
+  const levelNowRef = useRef(0);
   const [fnError, setFnError] = useState("");
   const [micPermission, setMicPermission] = useState<"notDetermined" | "restricted" | "denied" | "authorized" | null>(null);
   const micPermissionRef = useRef<typeof micPermission>(null);
@@ -162,10 +167,32 @@ export function SettingsApp() {
   const sandboxRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
+    if (micPermission !== "authorized") return;
+    let polls = 0;
+    let silent = 0;
+    heardRef.current = false;
+    const timer = window.setInterval(async () => {
+      polls += 1;
+      if (levelNowRef.current > 0.08) heardRef.current = true;
+      const d = await nexApi.micDiagnostics().catch(() => null);
+      if (!d) return;
+      if (heardRef.current) return setMicCheck({ state: "ok", msg: "Ouvindo você ✓", fix: null });
+      if (!d.running) return setMicCheck({ state: "fail", msg: "O microfone não iniciou.", fix: "restart" });
+      const st = d.stats;
+      if (st && st.callbacks === 0 && polls >= 3) return setMicCheck({ state: "fail", msg: "O macOS não está enviando áudio para o app (permissão presa ou build antigo).", fix: "reset" });
+      silent = st && st.peak === 0 ? silent + 1 : 0;
+      if (silent >= 4) return setMicCheck({ state: "fail", msg: "Só chega silêncio total: permissão bloqueada ou microfone errado.", fix: "reset" });
+      setMicCheck({ state: "wait", msg: "Ouvindo… fale algo.", fix: null });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [micPermission]);
+
+  useEffect(() => {
     void nexApi.getSettings().then(setSettings);
     void nexApi.getEngineStatus().then(setStatus);
     void nexApi.getMicrophones().then(setMics);
     void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
+    void nexApi.accessibilityStatus().then(setAccessOk).catch(() => {});
     void nexApi.microphonePermissionStatus().then((permission) => {
       micPermissionRef.current = permission;
       setMicPermission(permission);
@@ -174,6 +201,7 @@ export function SettingsApp() {
     const onFocus = () => {
       void nexApi.getMicrophones().then(setMics);
       void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
+      void nexApi.accessibilityStatus().then(setAccessOk).catch(() => {});
       void nexApi.microphonePermissionStatus().then(async (permission) => {
         if (permission === "authorized" && micPermissionRef.current && micPermissionRef.current !== "authorized") {
           try { await nexApi.requestMicrophonePermission(); } catch (err) { setMicError(String(err)); }
@@ -190,6 +218,7 @@ export function SettingsApp() {
       nexApi.onLevel((p) => {
         setLevel(p.level);
         levelRef.current = p.level;
+        levelNowRef.current = p.level;
         const arr = binsRef.current;
         for (let i = 0; i < arr.length; i++) {
           arr[i] = p.bins[i % Math.max(1, p.bins.length)] ?? 0;
@@ -293,6 +322,14 @@ export function SettingsApp() {
 
   const renderMicControls = () => (
     <>
+      {isMac && !accessOk && (
+        <div className="nx-list">
+          <p className="nx-meta">Para colar o texto no app ativo, o Nex precisa da permissão de Acessibilidade. Clique, ative o Nex Voice na lista e reabra o app.</p>
+          <button type="button" className="nx-btn is-primary" onClick={() => void nexApi.requestAccessibility().then(setAccessOk).catch((err) => setMicError(String(err)))}>
+            Permitir Acessibilidade
+          </button>
+        </div>
+      )}
       {isMac && micPermission && micPermission !== "authorized" && (
         <div className="nx-list">
           <p className="nx-meta">O Nex precisa acessar o microfone para ouvir sua voz e fazer o treino.</p>
@@ -310,6 +347,22 @@ export function SettingsApp() {
             {micPermission === "notDetermined" ? "Permitir microfone" : "Abrir ajustes do microfone"}
           </button>
           {micPermission === "restricted" && <p className="nx-meta">O acesso está restrito pelo sistema.</p>}
+        </div>
+      )}
+      {isMac && micPermission === "authorized" && (
+        <div className="nx-list">
+          <p className={micCheck.state === "fail" ? "nx-error" : "nx-meta"} style={micCheck.state === "ok" ? { color: "var(--ok)" } : undefined}>{micCheck.msg}</p>
+          {micCheck.fix && (
+            <button type="button" className="nx-btn is-primary" onClick={() => {
+              if (micCheck.fix === "restart") {
+                void nexApi.restartAudio().then(() => setMicError("")).catch((err) => setMicError(String(err)));
+              } else if (window.confirm("Vou limpar as permissões do Nex Voice e reabrir o app. Depois é só permitir de novo. Continuar?")) {
+                void nexApi.resetPermissions().catch((err) => setMicError(String(err)));
+              }
+            }}>
+              {micCheck.fix === "restart" ? "Tentar de novo" : "Limpar permissões e reabrir"}
+            </button>
+          )}
         </div>
       )}
       <div className="nx-meter">

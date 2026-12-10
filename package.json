@@ -10,7 +10,8 @@
     "dev:app": "node scripts/tauri-dev.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "mac": "bash scripts/mac.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.3.0",

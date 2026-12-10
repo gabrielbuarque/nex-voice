@@ -252,9 +252,35 @@ pub struct AudioCaptureHandle {
     stop_flag: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
     pub recording: Arc<Mutex<RecordingState>>,
+    stats: Arc<CaptureStats>,
+    pub device_name: String,
+}
+
+/// Contadores do callback de áudio, para diagnosticar "o microfone aparece mas não ouve".
+#[derive(Default)]
+pub struct CaptureStats {
+    callbacks: std::sync::atomic::AtomicU64,
+    peak_milli: std::sync::atomic::AtomicU32, // maior |amostra| desde a última leitura, x1000
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MicDiagnostics {
+    pub device: String,
+    pub callbacks: u64,
+    pub peak: f32,
 }
 
 impl AudioCaptureHandle {
+    /// Lê e zera o pico; `callbacks == 0` = a stream existe mas o sistema não entrega áudio.
+    pub fn diagnostics(&self) -> MicDiagnostics {
+        MicDiagnostics {
+            device: self.device_name.clone(),
+            callbacks: self.stats.callbacks.load(Ordering::Relaxed),
+            peak: self.stats.peak_milli.swap(0, Ordering::Relaxed) as f32 / 1000.0,
+        }
+    }
+
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = self.thread.lock() {
@@ -400,7 +426,10 @@ where
 
     let stop_clone = stop_flag.clone();
     let rec_clone = recording.clone();
-    let (init_tx, init_rx) = mpsc::channel::<Result<u32, String>>();
+    let (init_tx, init_rx) = mpsc::channel::<Result<(u32, String), String>>();
+    let stats = Arc::new(CaptureStats::default());
+    let stats_cb = stats.clone();
+    let stats_log = stats.clone();
 
     let join_handle = std::thread::spawn(move || {
         let host = cpal::default_host();
@@ -437,6 +466,8 @@ where
 
         let sample_rate = supported.sample_rate().0;
         let channels = supported.channels() as usize;
+        let device_label = device.name().unwrap_or_else(|_| "?".into());
+        crate::applog::applog!("microfone: '{device_label}' {sample_rate}Hz {channels}ch formato={:?}", supported.sample_format());
         if let Ok(mut st) = rec_clone.lock() {
             st.sample_rate = sample_rate;
         }
@@ -524,6 +555,9 @@ where
             if mono.is_empty() {
                 return;
             }
+            stats_cb.callbacks.fetch_add(1, Ordering::Relaxed);
+            let peak = mono.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            stats_cb.peak_milli.fetch_max((peak * 1000.0) as u32, Ordering::Relaxed);
             let sum_sq: f32 = mono.iter().map(|s| s * s).sum();
             let rms = (sum_sq / mono.len() as f32).sqrt();
 
@@ -606,26 +640,34 @@ where
         let stream = match build_stream_for_config(&device, &supported, channels, process_mono) {
             Ok(s) => s,
             Err(e) => {
+                crate::applog::applog!("falha ao abrir stream: {e}");
                 let _ = init_tx.send(Err(format!("Falha ao abrir microfone: {e}")));
                 return;
             }
         };
 
         if let Err(e) = stream.play() {
+            crate::applog::applog!("stream.play falhou: {e}");
             let _ = init_tx.send(Err(format!("Falha ao iniciar captura: {e}")));
             return;
         }
 
-        let _ = init_tx.send(Ok(sample_rate));
+        let _ = init_tx.send(Ok((sample_rate, device_label)));
 
+        let started = Instant::now();
+        let mut logged = false;
         while !stop_clone.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(25));
+            if !logged && started.elapsed() >= Duration::from_secs(3) {
+                logged = true;
+                crate::applog::applog!("captura após 3s: callbacks={}", stats_log.callbacks.load(Ordering::Relaxed));
+            }
         }
         drop(stream);
         let _ = wake_worker.join();
     });
 
-    init_rx
+    let (_, device_name) = init_rx
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| "Timeout abrindo microfone.".to_string())??;
 
@@ -633,5 +675,7 @@ where
         stop_flag,
         thread: Mutex::new(Some(join_handle)),
         recording,
+        stats,
+        device_name,
     })
 }

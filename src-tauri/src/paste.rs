@@ -8,6 +8,44 @@ use std::time::Duration;
 
 use crate::store::PasteMode;
 
+use crate::applog::applog as plog;
+
+/// Sem a permissão de Acessibilidade o macOS descarta o Cmd+V sintético sem dar erro: é a causa nº 1 de "não colou".
+#[cfg(target_os = "macos")]
+pub fn accessibility_trusted() -> bool {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// Mostra o diálogo do sistema (e registra o app na lista de Acessibilidade). Devolve se já está liberado.
+#[cfg(target_os = "macos")]
+pub fn request_accessibility() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        static kAXTrustedCheckOptionPrompt: *const c_void;
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+        fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, kcb: *const u8, vcb: *const u8) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+    unsafe {
+        let (k, v) = (kAXTrustedCheckOptionPrompt, kCFBooleanTrue);
+        let dict = CFDictionaryCreate(std::ptr::null(), &k, &v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        let ok = AXIsProcessTrustedWithOptions(dict);
+        CFRelease(dict);
+        ok
+    }
+}
+
 /// Ponto da tela (pixels físicos) onde o texto vai cair: o cursor de texto quando o app expõe,
 /// senão a janela em foco (centro, 70% da altura). `true` = ponto exato do cursor.
 /// shortcut: macOS ainda não tem alvo (sem Acessibilidade), o front usa o centro da tela.
@@ -124,6 +162,18 @@ pub fn paste_text_safely(
     mode: PasteMode,
     _expected_window: Option<&str>, // mantido por compatibilidade: o destino agora é o foco do final
 ) -> Result<PasteOutcome, String> {
+    #[cfg(target_os = "macos")]
+    plog!("colar: {} chars, modo={mode:?}, acessibilidade={}, foco={:?}", text.chars().count(), accessibility_trusted(), current_foreground_window_id());
+    #[cfg(target_os = "macos")]
+    if !accessibility_trusted() {
+        // Sem Acessibilidade o Cmd+V some em silêncio: copia, pede a permissão e orienta o usuário.
+        let _ = request_accessibility();
+        if let Ok(mut cb) = Clipboard::new() {
+            let _ = cb.set_text(text.to_string());
+        }
+        plog!("Acessibilidade negada: texto só copiado, diálogo de permissão exibido");
+        return Err("Libere o Nex Voice em Ajustes › Privacidade › Acessibilidade e reabra o app. Texto copiado: cole com ⌘V".to_string());
+    }
     if !has_paste_target() {
         let mut cb = Clipboard::new().map_err(|e| format!("Clipboard indisponível: {e}"))?;
         cb.set_text(text.to_string()).map_err(|e| format!("Falha ao copiar texto: {e}"))?;

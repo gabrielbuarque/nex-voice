@@ -1,3 +1,4 @@
+mod applog;
 mod audio;
 mod auth;
 mod paste;
@@ -178,6 +179,7 @@ fn sync_wake_settings_to_audio(state: &AppState) {
 }
 
 fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    applog::applog!("iniciando captura: permissão do microfone={}", microphone_permission_status());
     if microphone_permission_status() != "authorized" {
         return Err("Permita o acesso ao microfone nos Ajustes do Nex Voice.".into());
     }
@@ -1195,6 +1197,56 @@ async fn request_microphone_permission(app: AppHandle) -> Result<String, String>
     Ok(status.to_string())
 }
 
+/// Estado real do microfone para o onboarding dizer "ouvindo" ou "não deu certo".
+#[tauri::command]
+fn mic_diagnostics(state: State<'_, AppState>) -> serde_json::Value {
+    let d = state.audio.lock().ok().and_then(|g| g.as_ref().map(|h| h.diagnostics()));
+    applog::applog!("diagnóstico do microfone: permissão={} stream={:?}", microphone_permission_status(), d.as_ref().map(|d| (d.callbacks, d.peak)));
+    serde_json::json!({ "permission": microphone_permission_status(), "running": d.is_some(), "stats": d })
+}
+
+#[tauri::command]
+async fn restart_audio(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        start_or_restart_audio(&app, &state)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Limpa as permissões salvas deste app no macOS (TCC) e reabre: os diálogos voltam a aparecer.
+#[tauri::command]
+fn reset_permissions(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let id = app.config().identifier.clone();
+        for service in ["Microphone", "Accessibility", "ListenEvent", "PostEvent"] {
+            let out = std::process::Command::new("tccutil").args(["reset", service, &id]).output();
+            applog::applog!("tccutil reset {service} {id}: {:?}", out.map(|o| o.status.code()));
+        }
+        app.restart();
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(()) }
+}
+
+#[tauri::command]
+fn accessibility_status() -> bool {
+    #[cfg(target_os = "macos")]
+    { return paste::accessibility_trusted(); }
+    #[cfg(not(target_os = "macos"))]
+    { true }
+}
+
+#[tauri::command]
+fn request_accessibility() -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if paste::request_accessibility() { return Ok(true); }
+        open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").map_err(|e| e.to_string())?;
+    }
+    Ok(false)
+}
+
 #[tauri::command]
 fn open_microphone_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1637,7 +1689,8 @@ pub fn run() {
                 }
             });
 
-            if !settings.onboarding_done {
+            // Abre os Ajustes (onde as permissões são pedidas) se faltar onboarding ou alguma permissão do macOS.
+            if !settings.onboarding_done || microphone_permission_status() != "authorized" || !accessibility_status() {
                 open_settings_window(&handle);
             }
 
@@ -1651,6 +1704,11 @@ pub fn run() {
             microphone_permission_status,
             request_microphone_permission,
             open_microphone_settings,
+            accessibility_status,
+            mic_diagnostics,
+            restart_audio,
+            reset_permissions,
+            request_accessibility,
             fn_shortcut_status,
             enable_fn_shortcut,
             save_api_key,
