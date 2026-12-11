@@ -4,6 +4,15 @@ All notable changes to Nex Voice are documented in this file.
 
 ## [0.0.4] - 2026-12-11
 
+### Changed
+- **Settings reorganized** into clear sections: Ativação por voz (hands-free), Ditado (sensitivity, pause, paste), Aparência e sons, Dicionário, and Motores e contas (accounts and keys first, then transcription engine, then optional text review). Every ambiguous option now explains what it does.
+- Sound toggles now come after the master "Sons de confirmação" switch.
+
+### Added
+- Custom wake phrase, wake feedback ("was it right?") and learned rejections, wake test mode.
+- Writing styles per app (Windows), adaptive pause, quiet mode, island size and motion level, per-event sounds, review-time breakdown.
+- README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY and GitHub templates for open source.
+
 ### Added
 - ChatGPT plan connection for optional dictation polishing, with model, reasoning effort, custom instructions and locally measured review times.
 - Wake-word diagnostics and separate sensitivity controls for wake detection and dictation.

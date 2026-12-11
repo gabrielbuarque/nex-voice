@@ -85,6 +85,14 @@ body,
 }
 
 .nex-hud-pill.is-two { border-radius: 0 0 28px 28px; }
+.nex-hud-pill.motion-off, .nex-hud-pill.motion-off * { animation: none !important; transition-duration: 0s !important; }
+.nex-hud-pill.motion-subtle { transition-duration: 180ms; }
+.nex-hud-pill.is-transcribing .nex-hud-phase { animation: nex-thinking-in 250ms ease-out; }
+.nex-hud-pill.is-sent .nex-hud-inner { animation: nex-delivered-in 260ms ease-out; }
+@keyframes nex-thinking-in { from { opacity: .5; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes nex-delivered-in { from { opacity: .6; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+.nex-hud-pill.size-small .nex-hud-inner.is-two { width: 320px; }
+.nex-hud-pill.size-large .nex-hud-inner.is-two { width: 460px; }
 .nex-hud-pill.is-listening,
 .nex-hud-pill.is-transcribing { box-shadow: 0 14px 36px -14px rgba(242, 139, 84, 0.5); }
 .nex-hud-pill.is-sent { box-shadow: 0 14px 36px -14px rgba(60, 207, 106, 0.45); }
@@ -309,8 +317,9 @@ body,
 .nex-hud-inner.is-two { flex-direction: column; align-items: stretch; width: 400px; gap: 12px; padding: 10px 22px 20px; height: auto; white-space: normal; }
 .nex-island-head { display: flex; align-items: center; gap: 10px; min-height: 24px; }
 .nex-island-head .nex-hud-actions { margin-left: auto; }
-.nex-island-text { margin: 0; font-size: 13.5px; line-height: 1.5; color: #f5f2ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.nex-island-text { margin: 0; font-size: 13.5px; line-height: 1.5; color: #f5f2ea; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .nex-island-label { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.72); }
+.nex-island-context { margin-left: auto; color: rgba(255,255,255,.48); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 
 /* treino: card colado no topo, mesma forma da ilha */
 .nex-train-card { position: relative; }

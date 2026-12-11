@@ -210,7 +210,10 @@ pub struct RecordingState {
     pub last_speech_idx: usize,
     pub started_at: Instant,
     pub last_speech_at: Instant,
+    pub pause_estimate_ms: u64,
     pub noise_floor: f32,
+    pub noise_samples: VecDeque<f32>,
+    pub noise_calibrated_at: Instant,
     pub on_pcm24k: Option<Box<dyn Fn(String) + Send>>,
     // Wake-word live detection state
     pub wake_enabled: bool,
@@ -238,7 +241,10 @@ impl Default for RecordingState {
             last_speech_idx: 0,
             started_at: now,
             last_speech_at: now,
+            pause_estimate_ms: 0,
             noise_floor: 0.008,
+            noise_samples: VecDeque::with_capacity(300),
+            noise_calibrated_at: now,
             on_pcm24k: None,
             wake_enabled: true,
             wake_sensitivity: WakeSensitivity::Medium,
@@ -392,7 +398,7 @@ pub fn spawn_audio_capture<F, W, D>(
 ) -> Result<AudioCaptureHandle, String>
 where
     F: Fn(AudioLevelPayload) + Send + Sync + 'static,
-    W: Fn() + Send + Sync + 'static,
+    W: Fn(Vec<[f32; BANDS]>) + Send + Sync + 'static,
     D: Fn(String) + Send + Sync + 'static,
 {
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -514,20 +520,20 @@ where
                 let peak = r_vec.iter().rev().take(5).copied().fold(0.0_f32, f32::max);
                 if result.is_ok() || (peak >= (noise_floor * 1.5).max(0.008) && last_diagnostic.elapsed() >= Duration::from_millis(500)) {
                     let detail = match &result {
-                        Ok(distance) => format!("Reconhecido: distância {distance:.3}"),
+                        Ok((distance, _, _)) => format!("Reconhecido: distância {distance:.3}"),
                         Err(reason) => reason.clone(),
                     };
                     on_wake_diagnostic(format!("{detail} | nível {peak:.4}, ruído {noise_floor:.4}"));
                     last_diagnostic = Instant::now();
                 }
-                if result.is_ok() {
+                if let Ok((_, start, end)) = result {
                     frames.clear();
                     rms_q.clear();
                     pending_16k.clear();
                     if let Ok(mut st) = rec_worker.lock() {
                         st.wake_cooldown_until = Instant::now() + Duration::from_millis(1600);
                     }
-                    wake_cb();
+                    wake_cb(f_vec[start..end].to_vec());
                 }
             }
         });
@@ -570,6 +576,10 @@ where
                     let start_idx = st.samples.len();
                     st.samples.extend_from_slice(&mono);
                     if rms >= speech_thresh {
+                        let pause = st.last_speech_at.elapsed().as_millis() as u64;
+                        if st.heard && pause >= 250 {
+                            st.pause_estimate_ms = if st.pause_estimate_ms == 0 { pause } else { (st.pause_estimate_ms * 3 + pause) / 4 };
+                        }
                         if !st.heard {
                             st.heard = true;
                             st.first_speech_idx = start_idx;
@@ -591,8 +601,14 @@ where
                         }
                     }
                 } else {
-                    if rms < (st.noise_floor * 2.0).max(0.025) {
-                        st.noise_floor = (st.noise_floor * 0.97 + rms * 0.03).clamp(0.004, 0.05);
+                    if st.noise_samples.len() >= 300 { st.noise_samples.pop_front(); }
+                    st.noise_samples.push_back(rms);
+                    if st.noise_calibrated_at.elapsed() >= Duration::from_secs(1) && st.noise_samples.len() >= 20 {
+                        let mut levels: Vec<f32> = st.noise_samples.iter().copied().collect();
+                        levels.sort_by(|a, b| a.total_cmp(b));
+                        let background = levels[levels.len() / 5].clamp(0.004, 0.05);
+                        st.noise_floor = (st.noise_floor * 0.8 + background * 0.2).clamp(0.004, 0.05);
+                        st.noise_calibrated_at = Instant::now();
                     }
                     if st.wake_enabled
                         && st.wake_profile.is_some()

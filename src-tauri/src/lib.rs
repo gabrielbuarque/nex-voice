@@ -77,6 +77,7 @@ pub struct TrainingEvent {
 #[serde(rename_all = "camelCase")]
 pub struct DeliveredPayload {
     pub text: String,
+    pub original: Option<String>,
     pub latency_ms: u64,
     pub engine: String,
 }
@@ -95,6 +96,31 @@ struct FailedCapture {
     expected_window: Option<String>,
 }
 
+fn apply_writing_profile(settings: &mut NexSettings, app: Option<&str>) {
+    let profile = if settings.auto_writing_profile { app.and_then(|name| settings.writing_profiles.iter().find(|p| !p.app.is_empty() && p.app.eq_ignore_ascii_case(name))) } else { None }
+        .or_else(|| settings.writing_profiles.iter().find(|p| p.name == settings.selected_writing_profile));
+    if let Some(profile) = profile { settings.polish_instruction = profile.instruction.clone(); }
+}
+
+#[cfg(test)]
+mod writing_profile_tests {
+    use super::*;
+    #[test]
+    fn app_profile_takes_precedence_and_manual_is_fallback() {
+        let mut settings = NexSettings::default();
+        settings.writing_profiles = vec![
+            store::WritingProfile { name: "Pessoal".into(), instruction: "informal".into(), app: String::new() },
+            store::WritingProfile { name: "Trabalho".into(), instruction: "formal".into(), app: "chrome.exe".into() },
+        ];
+        settings.selected_writing_profile = "Pessoal".into();
+        settings.auto_writing_profile = true;
+        apply_writing_profile(&mut settings, Some("CHROME.EXE"));
+        assert_eq!(settings.polish_instruction, "formal");
+        apply_writing_profile(&mut settings, Some("other.exe"));
+        assert_eq!(settings.polish_instruction, "informal");
+    }
+}
+
 struct TrainingSession {
     templates: Vec<Vec<[f32; BANDS]>>,
 }
@@ -106,6 +132,8 @@ pub struct AppState {
     training: Mutex<Option<TrainingSession>>,
     last_failed: Mutex<Option<FailedCapture>>,
     processing: Mutex<bool>,
+    pending_wake: Mutex<Option<Vec<[f32; BANDS]>>>,
+    wake_test_mode: Mutex<bool>,
     current_hotkey: Mutex<Option<Shortcut>>,
 }
 
@@ -118,6 +146,8 @@ impl AppState {
             training: Mutex::new(None),
             last_failed: Mutex::new(None),
             processing: Mutex::new(false),
+            pending_wake: Mutex::new(None),
+            wake_test_mode: Mutex::new(false),
             current_hotkey: Mutex::new(None),
         }
     }
@@ -165,7 +195,7 @@ async fn compute_engine_status(settings: &NexSettings) -> EngineStatus {
 
 fn sync_wake_settings_to_audio(state: &AppState) {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let profile = load_wake_profile();
+    let profile = load_wake_profile().filter(|p| p.phrase == settings.wake_phrase);
     if let Ok(ag) = state.audio.lock() {
         if let Some(ref handle) = *ag {
             if let Ok(mut rec) = handle.recording.lock() {
@@ -184,7 +214,7 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), Strin
         return Err("Permita o acesso ao microfone nos Ajustes do Nex Voice.".into());
     }
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let profile = load_wake_profile();
+    let profile = load_wake_profile().filter(|p| p.phrase == settings.wake_phrase);
 
     if let Ok(mut guard) = state.audio.lock() {
         if let Some(old) = guard.take() {
@@ -205,7 +235,14 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), Strin
         move |level_payload| {
             let _ = app_level.emit("voice:level", level_payload);
         },
-        move || {
+        move |sample| {
+            let is_test = app_wake.state::<AppState>().wake_test_mode.lock().map(|mut v| { let enabled = *v; *v = false; enabled }).unwrap_or(false);
+            if is_test {
+                let _ = app_wake.emit("voice:wake-test-result", ());
+                return;
+            }
+            if let Ok(mut pending) = app_wake.state::<AppState>().pending_wake.lock() { *pending = Some(sample); }
+            let _ = app_wake.emit("voice:wake-feedback", ());
             begin_or_finish_listening(app_wake.clone());
         },
         move |message| {
@@ -339,9 +376,9 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
         app,
         "wake::toggle",
         if settings.wake_profile_samples > 0 {
-            "Escutar \"Oi Nex\" (mãos livres)".to_string()
+            format!("Escutar \"{}\" (mãos livres)", settings.wake_phrase)
         } else {
-            "Treinar \"Oi Nex\" (0/5)…".to_string()
+            format!("Treinar \"{}\" (0/5)…", settings.wake_phrase)
         },
         true,
         settings.wake_word_enabled && settings.wake_profile_samples > 0,
@@ -515,6 +552,7 @@ async fn begin_or_finish_listening_inner(app: AppHandle, hold_to_talk: bool) {
                     rec.last_speech_idx = 0;
                     rec.started_at = now;
                     rec.last_speech_at = now;
+                    rec.pause_estimate_ms = 0;
                     rec.on_pcm24k = rt_arc.as_ref().map(|rt| {
                         let rt_c = rt.clone();
                         Box::new(move |b64: String| {
@@ -551,6 +589,7 @@ async fn begin_or_finish_listening_inner(app: AppHandle, hold_to_talk: bool) {
 
         let app_watch = app.clone();
         let delay_ms = settings.silence_delay_ms;
+        let adaptive_pause = settings.adaptive_pause;
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -567,14 +606,17 @@ async fn begin_or_finish_listening_inner(app: AppHandle, hold_to_talk: bool) {
                                 r.heard,
                                 r.started_at.elapsed().as_millis() as u64,
                                 r.last_speech_at.elapsed().as_millis() as u64,
+                                r.pause_estimate_ms,
                             )
                         })
                     })
                 });
 
-                let Some((heard, total_ms, silence_ms)) = snapshot else {
+                let Some((heard, total_ms, silence_ms, observed_pause)) = snapshot else {
                     break;
                 };
+
+                let delay_ms = if adaptive_pause { delay_ms.max(observed_pause.saturating_mul(2)).min(10_000) } else { delay_ms };
 
                 if !hold_to_talk && heard && silence_ms >= 600 && silence_ms < delay_ms {
                     let progress = ((silence_ms - 600) as f32
@@ -608,6 +650,7 @@ async fn finish_fn_listening(app: AppHandle, cancel: bool) {
 
 async fn finish_listening(app: AppHandle) {
     let state = app.state::<AppState>();
+    let foreground_app = paste::foreground_app();
     let active = match state.session.lock().ok().and_then(|mut g| g.take()) {
         Some(s) => s,
         None => return,
@@ -759,9 +802,11 @@ async fn finish_listening(app: AppHandle) {
 
     match result {
         Ok((text, latency_ms, engine_name)) if !text.trim().is_empty() => {
-            let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+            let mut settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+            apply_writing_profile(&mut settings, foreground_app.as_deref());
             let polish_started = Instant::now();
             let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            let _ = app.emit("voice:latency-breakdown", serde_json::json!({"transcriptionMs": latency_ms, "reviewMs": if settings.smart_format_enabled { Some(polish_started.elapsed().as_millis() as u64) } else { None }}));
             if settings.smart_format_enabled && !settings.polish_model.is_empty() {
                 let _ = app.emit("voice:polish-timing", serde_json::json!({"model": settings.polish_model, "effort": settings.polish_effort, "ms": polish_started.elapsed().as_millis() as u64, "ok": polish_error.is_none()}));
             }
@@ -799,6 +844,7 @@ async fn finish_listening(app: AppHandle) {
                         "voice:delivered",
                         DeliveredPayload {
                             text: clean.clone(),
+                            original: if settings.smart_format_enabled && clean != text.trim() { Some(text.trim().to_string()) } else { None },
                             latency_ms,
                             engine: engine_name.clone(),
                         },
@@ -930,7 +976,7 @@ fn begin_wake_training_internal(app: AppHandle) {
             active: true,
             step: 0,
             total: TRAINING_TOTAL,
-            hint: "Diga \"Oi Nex\" naturalmente no seu microfone".into(),
+            hint: "Fale a frase escolhida naturalmente no microfone".into(),
             completed: false,
         },
     );
@@ -979,7 +1025,7 @@ fn begin_wake_training_internal(app: AppHandle) {
                         active: true,
                         step,
                         total: TRAINING_TOTAL,
-                        hint: "Ficou baixo demais — pode repetir \"Oi Nex\"?".into(),
+                        hint: "Ficou baixo demais. Repita a frase.".into(),
                         completed: false,
                     },
                 );
@@ -1018,7 +1064,8 @@ fn begin_wake_training_internal(app: AppHandle) {
                     .unwrap_or(0);
 
                 let mut training_error = None;
-                if let Some(profile) = build_wake_profile(templates, now_ms) {
+                if let Some(mut profile) = build_wake_profile(templates, now_ms) {
+                    profile.phrase = state.settings.lock().map(|s| s.wake_phrase.clone()).unwrap_or_else(|_| "Oi Nex".into());
                     let count = profile.sample_count;
                     if let Err(err) = save_wake_profile(Some(&profile)) {
                         training_error = Some(err);
@@ -1049,7 +1096,7 @@ fn begin_wake_training_internal(app: AppHandle) {
                         active: false,
                         step: TRAINING_TOTAL,
                         total: TRAINING_TOTAL,
-                        hint: training_error.clone().unwrap_or_else(|| "Treino salvo. Teste dizendo \"Oi Nex\".".into()),
+                        hint: training_error.clone().unwrap_or_else(|| "Treino salvo. Teste a frase escolhida.".into()),
                         completed: training_error.is_none(),
                     },
                 );
@@ -1138,6 +1185,64 @@ async fn polish_plan_models() -> Result<Vec<plan_auth::PlanModel>, String> {
 }
 
 #[tauri::command]
+fn wake_feedback(app: AppHandle, state: State<'_, AppState>, correct: bool) -> Result<(), String> {
+    let mut pending = state.pending_wake.lock().map_err(|_| "Amostra indisponível")?;
+    let sample = pending.as_ref().ok_or("Nenhuma ativação recente para avaliar")?.clone();
+    let mut profile = load_wake_profile().ok_or("Treine a frase primeiro")?;
+    if state.settings.lock().map_err(|_| "Configurações indisponíveis")?.wake_phrase != profile.phrase { return Err("A ativação pertence à frase anterior".into()); }
+    if correct {
+        profile.templates.push(sample);
+        if profile.templates.len() > 10 { profile.templates.remove(0); }
+        let rejected = profile.rejected_templates.clone();
+        let phrase = profile.phrase.clone();
+        profile = build_wake_profile(profile.templates, 0).ok_or("Não foi possível atualizar o treino")?;
+        profile.phrase = phrase;
+        profile.rejected_templates = rejected;
+    } else {
+        profile.rejected_templates.push(sample);
+        if profile.rejected_templates.len() > 5 { profile.rejected_templates.remove(0); }
+    }
+    save_wake_profile(Some(&profile))?;
+    if let Ok(mut settings) = state.settings.lock() {
+        settings.wake_profile_samples = profile.sample_count;
+        let _ = app.emit("settings:changed", settings.clone());
+    }
+    *pending = None;
+    drop(pending);
+    sync_wake_settings_to_audio(&state);
+    let _ = app.emit("voice:wake-feedback-cleared", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_wake_rejections(state: State<'_, AppState>) -> Result<(), String> {
+    let mut profile = load_wake_profile().ok_or("Treine a frase primeiro")?;
+    profile.rejected_templates.clear();
+    save_wake_profile(Some(&profile))?;
+    sync_wake_settings_to_audio(&state);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_wake_test(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    *state.wake_test_mode.lock().map_err(|_| "Teste indisponível")? = enabled;
+    Ok(())
+}
+
+#[tauri::command]
+async fn test_polish(state: State<'_, AppState>, text: String) -> Result<serde_json::Value, String> {
+    if text.trim().is_empty() || text.len() > 20_000 { return Err("Digite um texto de até 20.000 bytes para testar.".into()); }
+    let mut settings = state.settings.lock().map_err(|_| "Configurações indisponíveis")?.clone();
+    apply_writing_profile(&mut settings, None);
+    if settings.polish_model.is_empty() { return Err("Selecione um modelo do ChatGPT.".into()); }
+    settings.smart_format_enabled = true;
+    let start = Instant::now();
+    let (result, error) = polish::format_if_enabled(text.trim(), &settings).await;
+    if let Some(error) = error { return Err(error); }
+    Ok(serde_json::json!({"text": result, "ms": start.elapsed().as_millis() as u64, "model": settings.polish_model, "effort": settings.polish_effort}))
+}
+
+#[tauri::command]
 async fn update_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1147,6 +1252,7 @@ async fn update_settings(
     let placement_changed = patch.overlay_placement.is_some();
     let hotkey_changed = patch.hotkey.clone();
     let wake_changed = patch.wake_word_enabled.is_some()
+        || patch.wake_phrase.is_some()
         || patch.wake_sensitivity.is_some()
         || patch.dictation_sensitivity.is_some()
         || patch.voice_match_enabled.is_some();
@@ -1160,7 +1266,9 @@ async fn update_settings(
 
     let next = {
         let mut guard = state.settings.lock().map_err(|_| "Lock error".to_string())?;
+        let phrase_changed = patch.wake_phrase.as_ref().is_some_and(|phrase| !phrase.trim().is_empty() && phrase.trim() != guard.wake_phrase);
         guard.apply_patch(patch);
+        if phrase_changed { guard.wake_word_enabled = false; guard.wake_profile_samples = load_wake_profile().filter(|p| p.phrase == guard.wake_phrase).map(|p| p.sample_count).unwrap_or(0); }
         save_settings(&guard)?;
         guard.clone()
     };
@@ -1452,7 +1560,8 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
     };
 
     let FailedCapture { audio: captured, expected_window } = failed;
-    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let mut settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    apply_writing_profile(&mut settings, paste::foreground_app().as_deref());
     emit_ui(
         &app,
         VoiceUiEvent {
@@ -1489,6 +1598,7 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         Ok((text, latency_ms, eng)) if !text.trim().is_empty() => {
             let polish_started = Instant::now();
             let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            let _ = app.emit("voice:latency-breakdown", serde_json::json!({"transcriptionMs": latency_ms, "reviewMs": if settings.smart_format_enabled { Some(polish_started.elapsed().as_millis() as u64) } else { None }}));
             if settings.smart_format_enabled && !settings.polish_model.is_empty() {
                 let _ = app.emit("voice:polish-timing", serde_json::json!({"model": settings.polish_model, "effort": settings.polish_effort, "ms": polish_started.elapsed().as_millis() as u64, "ok": polish_error.is_none()}));
             }
@@ -1507,6 +1617,12 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
                     return Ok(());
                 }
             };
+            let _ = app.emit("voice:delivered", DeliveredPayload {
+                text: txt.clone(),
+                original: if settings.smart_format_enabled && txt != text.trim() { Some(text.trim().to_string()) } else { None },
+                latency_ms,
+                engine: eng.clone(),
+            });
             emit_ui(
                 &app,
                 VoiceUiEvent {
@@ -1685,6 +1801,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             connect_polish_plan,
             polish_plan_models,
+            wake_feedback,
+            clear_wake_rejections,
+            set_wake_test,
+            test_polish,
             get_settings,
             update_settings,
             get_engine_status,

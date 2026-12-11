@@ -24,6 +24,10 @@ function CheckIcon() {
   );
 }
 
+function CopiedIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="7" width="11" height="13" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2" /></svg>;
+}
+
 function CloseIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" aria-hidden="true">
@@ -41,9 +45,13 @@ export function OverlayApp() {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [training, setTraining] = useState<TrainingEvent | null>(null);
+  const [waitingForVoice, setWaitingForVoice] = useState(false);
 
   const soundsRef = useRef(true);
-  soundsRef.current = settings?.sounds ?? true;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  soundsRef.current = (settings?.sounds ?? true) && !settings?.quietMode;
+  const lastVoiceRef = useRef(performance.now());
   const prevPhaseRef = useRef<VoicePhase>("standby");
 
   const levelRef = useRef(0);
@@ -56,6 +64,7 @@ export function OverlayApp() {
       nexApi.onSettingsChanged(setSettings),
       nexApi.onLevel((p) => {
         levelRef.current = p.level;
+        if (p.level > 0.07) lastVoiceRef.current = performance.now();
         const arr = binsRef.current;
         for (let i = 0; i < arr.length; i++) {
           arr[i] = p.bins[i % Math.max(1, p.bins.length)] ?? 0;
@@ -64,7 +73,7 @@ export function OverlayApp() {
       nexApi.onCountdown(setCountdown),
       nexApi.onTraining((ev) => {
         if (soundsRef.current) {
-          if (ev.completed) {
+          if (ev.completed && settingsRef.current?.soundSend !== false) {
             playChime("send");
           }
         }
@@ -74,10 +83,11 @@ export function OverlayApp() {
         const prev = prevPhaseRef.current;
         prevPhaseRef.current = ev.phase;
         if (soundsRef.current && prev !== ev.phase) {
-          if (ev.phase === "listening") playChime("wake");
-          else if (ev.phase === "sent") playChime("send");
-          else if (ev.phase === "error") playChime("cancel");
+          if (ev.phase === "listening" && settingsRef.current?.soundWake !== false) playChime("wake");
+          else if (ev.phase === "sent" && settingsRef.current?.soundSend !== false) playChime("send");
+          else if (ev.phase === "error" && settingsRef.current?.soundError !== false) playChime("cancel");
         }
+        if (ev.phase === "listening" && prev !== "listening") lastVoiceRef.current = performance.now();
         setPhase(ev.phase);
         setStatus(ev.status);
         setPreview(ev.preview);
@@ -91,6 +101,12 @@ export function OverlayApp() {
       for (const p of unsubs) void p.then((fn) => fn());
     };
   }, []);
+
+  useEffect(() => {
+    if (phase !== "listening") { setWaitingForVoice(false); return; }
+    const timer = window.setInterval(() => setWaitingForVoice(performance.now() - lastVoiceRef.current > 2500), 400);
+    return () => window.clearInterval(timer);
+  }, [phase]);
 
   useEffect(() => {
     let disposed = false;
@@ -124,7 +140,7 @@ export function OverlayApp() {
         landed = true;
         void nexApi.flyLanded();
       };
-      if (flyingRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (flyingRef.current || settingsRef.current?.quietMode || settingsRef.current?.motionLevel === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         land();
         return;
       }
@@ -140,7 +156,7 @@ export function OverlayApp() {
           : { x: window.innerWidth / 2, y: 17 };
         await flyOrb(from, { x: target.x, y: target.y }, (v) => {
           levelRef.current = Math.max(levelRef.current, v);
-        }, land, coreCanvas);
+        }, land, coreCanvas, settingsRef.current?.motionLevel === "subtle");
       } catch (error) {
         console.error("Fly animation failed", error);
       } finally {
@@ -192,14 +208,14 @@ export function OverlayApp() {
           <JarvisCore phase="listening" binsRef={binsRef} levelRef={levelRef} size={68} />
 
           <div>
-            <p className="nex-train-phrase">Diga {prompt.phrase}</p>
+            <p className="nex-train-phrase">Diga “{settings?.wakePhrase || "Oi Nex"}”</p>
             <p className="nex-train-sub">
               {prompt.style}
               {training.hint ? ` · ${training.hint}` : ""}
             </p>
           </div>
 
-          <div className="nex-train-dots" aria-hidden="true">
+          <div className="nex-train-dots" role="progressbar" aria-label="Progresso do treino de voz" aria-valuemin={0} aria-valuemax={training.total} aria-valuenow={training.step}>
             {Array.from({ length: training.total }, (_, i) => (
               <span
                 key={i}
@@ -223,12 +239,13 @@ export function OverlayApp() {
   const hasActions = phase === "listening" || phase === "error";
   const twoRow = (phase === "listening" || phase === "sent") && preview.length > 0;
   const wakeReady = Boolean(settings?.wakeWordEnabled && (settings?.wakeProfileSamples ?? 0) > 0);
+  const coreMotion = settings?.quietMode || settings?.motionLevel === "off" ? 0 : settings?.motionLevel === "subtle" ? 0.45 : 1;
 
   return (
     <div className={`nex-stage place-${settings?.overlayPlacement ?? "top-center"}`}>
       <div className="nex-hud-container">
       <div
-        className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}${twoRow ? " is-two" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}
+        className={`nex-hud-pill is-${phase} size-${settings?.islandSize ?? "normal"} motion-${settings?.quietMode ? "off" : settings?.motionLevel ?? "normal"}${hasActions ? " has-actions" : ""}${twoRow ? " is-two" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}
         style={pillWidth ? { width: pillWidth } : undefined}
         onClick={isStandby ? () => void nexApi.toggleListening() : undefined}
         onContextMenu={(e) => {
@@ -238,7 +255,7 @@ export function OverlayApp() {
         title={
           isStandby
             ? wakeReady
-              ? 'Diga "Oi Nex", clique ou aperte Alt+Espaço · Botão direito para Ajustes'
+              ? `Diga “${settings?.wakePhrase || "Oi Nex"}”, clique ou aperte Alt+Espaço · Botão direito para Ajustes`
               : "Clique ou aperte Alt+Espaço · Botão direito para Ajustes"
             : undefined
         }
@@ -246,8 +263,9 @@ export function OverlayApp() {
         {twoRow ? (
         <div className="nex-hud-inner is-two" ref={innerRef}>
           <div className="nex-island-head">
-            {phase === "sent" ? <CheckIcon /> : <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={24} />}
-            <span className="nex-island-label">{phase === "listening" ? "Ouvindo" : `${status}${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`}</span>
+            {phase === "sent" ? (status.startsWith("Copiado") ? <CopiedIcon /> : <CheckIcon />) : <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} motion={coreMotion} size={settings?.islandSize === "small" ? 20 : settings?.islandSize === "large" ? 28 : 24} />}
+            <span className="nex-island-label">{phase === "listening" ? (waitingForVoice ? "Aguardando voz" : "Ouvindo") : `${status}${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`}</span>
+            {phase === "listening" && settings?.smartFormatEnabled && <span className="nex-island-context">{settings.polishModel}{!settings.autoWritingProfile && settings.selectedWritingProfile ? ` · ${settings.selectedWritingProfile}` : ""}</span>}
             {phase === "listening" && (
               <div className="nex-hud-actions">
                 <button type="button" className="nex-hud-close" onClick={(e) => { e.stopPropagation(); void nexApi.cancelListening(); }} aria-label="Cancelar"><CloseIcon /></button>
@@ -259,16 +277,16 @@ export function OverlayApp() {
         ) : (
         <div className="nex-hud-inner" ref={innerRef}>
           {phase === "sent" ? (
-            <CheckIcon />
+            status.startsWith("Copiado") ? <CopiedIcon /> : <CheckIcon />
           ) : settings?.overlayStyle === "pill" ? (
             <span className="nex-simple-dot" aria-hidden="true" />
           ) : (
-            <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} size={24} />
+            <JarvisCore phase={phase} binsRef={binsRef} levelRef={levelRef} motion={coreMotion} size={settings?.islandSize === "small" ? 20 : settings?.islandSize === "large" ? 28 : 24} />
           )}
 
           <div className="nex-hud-phase" key={phase}>
             {isStandby ? (
-              <span className="nex-hud-standby-label">Oi Nex</span>
+              <span className="nex-hud-standby-label">{settings?.wakePhrase || "Oi Nex"}</span>
             ) : (
               <div className="nex-hud-body">
                 {phase === "listening" && (
@@ -279,13 +297,14 @@ export function OverlayApp() {
                     ? status
                     : preview ||
                       (phase === "listening"
-                        ? "Ouvindo"
+                        ? (waitingForVoice ? "Aguardando voz" : "Ouvindo")
                         : phase === "transcribing"
                           ? "Transcrevendo…"
                           : phase === "sent"
                             ? `${status}${latencyMs !== null ? ` · ${formatLatency(latencyMs)}` : ""}`
                             : status)}
                 </p>
+                {phase === "listening" && settings?.smartFormatEnabled && <span className="nex-island-context">{settings.polishModel}{!settings.autoWritingProfile && settings.selectedWritingProfile ? ` · ${settings.selectedWritingProfile}` : ""}</span>}
               </div>
             )}
 
@@ -319,6 +338,7 @@ export function OverlayApp() {
                     Tentar novamente
                   </button>
                 )}
+                {!canRetry && <button type="button" className="nex-hud-retry" onClick={(e) => { e.stopPropagation(); void nexApi.openSettings(); }}>Abrir ajustes</button>}
                 <button
                   type="button"
                   className="nex-hud-close"

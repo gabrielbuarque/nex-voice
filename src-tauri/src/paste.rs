@@ -8,6 +8,27 @@ use std::time::Duration;
 
 use crate::store::PasteMode;
 
+#[cfg(target_os = "windows")]
+pub fn foreground_app() -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let mut pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        if pid == 0 { return None; }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() { return None; }
+        let mut name = [0u16; 1024]; let mut len = name.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, name.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 { return None; }
+        std::path::Path::new(&String::from_utf16_lossy(&name[..len as usize])).file_name().map(|n| n.to_string_lossy().to_lowercase())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn foreground_app() -> Option<String> { None }
+
 /// Ponto da tela (pixels físicos) onde o texto vai cair: o cursor de texto quando o app expõe,
 /// senão a janela em foco (centro, 70% da altura). `true` = ponto exato do cursor.
 /// shortcut: macOS ainda não tem alvo (sem Acessibilidade), o front usa o centro da tela.

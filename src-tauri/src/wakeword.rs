@@ -15,8 +15,12 @@ const BAND_FREQS: [f32; BANDS] = [
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WakeProfile {
+    #[serde(default = "default_wake_phrase")]
+    pub phrase: String,
     /// 5 enrolled normalized 16-band frame sequences for "Oi Nex"
     pub templates: Vec<Vec<[f32; BANDS]>>,
+    #[serde(default)]
+    pub rejected_templates: Vec<Vec<[f32; BANDS]>>,
     /// Normalized average vocal timbre centroid across the 5 enrollments
     pub voice_centroid: [f32; BANDS],
     /// Calibrated DTW cosine-distance ceiling (lower distance = closer match)
@@ -26,6 +30,7 @@ pub struct WakeProfile {
     pub sample_count: usize,
     pub updated_at: u64,
 }
+fn default_wake_phrase() -> String { "Oi Nex".into() }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -331,8 +336,10 @@ pub fn build_wake_profile(templates: Vec<Vec<[f32; BANDS]>>, updated_at: u64) ->
     let speaker_threshold = (min_speaker - 0.12).clamp(0.55, 0.82);
 
     Some(WakeProfile {
+        phrase: default_wake_phrase(),
         sample_count: templates.len(),
         templates,
+        rejected_templates: Vec::new(),
         voice_centroid,
         base_dtw_threshold,
         speaker_threshold,
@@ -348,7 +355,7 @@ pub fn check_wake_match(
     noise_floor: f32,
     sensitivity: WakeSensitivity,
     enforce_voice_match: bool,
-) -> Result<f32, String> {
+) -> Result<(f32, usize, usize), String> {
     if profile.templates.is_empty() || stream_frames.len() < 12 || stream_frames.len() != stream_rms.len() {
         return Err("Amostras insuficientes para analisar".into());
     }
@@ -399,6 +406,9 @@ pub fn check_wake_match(
 
     let matched_frames = &stream_frames[best_start..best_end];
     let matched_rms = &stream_rms[best_start..best_end];
+    if profile.rejected_templates.iter().any(|sample| full_dtw_distance(sample, matched_frames) <= best_dist) {
+        return Err("Semelhança maior com ativação marcada como erro".into());
+    }
     if matched_frames.len() < 12 {
         return Err("Trecho reconhecido curto demais".into());
     }
@@ -453,7 +463,7 @@ pub fn check_wake_match(
         }
     }
 
-    Ok(best_dist)
+    Ok((best_dist, best_start, best_end))
 }
 
 #[cfg(test)]
@@ -473,6 +483,18 @@ mod tests {
         assert!(distance.is_finite());
         assert!(end - start >= 20);
         assert!(end <= stream.len());
+    }
+
+    #[test]
+    fn old_profiles_keep_default_phrase() {
+        let frame = [0.2; BANDS];
+        let profile = build_wake_profile(vec![vec![frame; 20]; 3], 1).unwrap();
+        let mut data = serde_json::to_value(profile).unwrap();
+        data.as_object_mut().unwrap().remove("phrase");
+        data.as_object_mut().unwrap().remove("rejectedTemplates");
+        let loaded: WakeProfile = serde_json::from_value(data).unwrap();
+        assert_eq!(loaded.phrase, "Oi Nex");
+        assert!(loaded.rejected_templates.is_empty());
     }
 
     fn synth_phrase(freqs: &[f32], dur_per_tone_ms: usize) -> Vec<f32> {
@@ -506,7 +528,10 @@ mod tests {
             rms_list.push(r);
             off += HOP_LEN;
         }
-        assert!(check_wake_match(&profile, &frames, &rms_list, 0.005, WakeSensitivity::Medium, true).is_ok());
+        let (_, start, end) = check_wake_match(&profile, &frames, &rms_list, 0.005, WakeSensitivity::Medium, true).unwrap();
+        let mut rejected_profile = profile.clone();
+        rejected_profile.rejected_templates.push(frames[start..end].to_vec());
+        assert!(check_wake_match(&rejected_profile, &frames, &rms_list, 0.005, WakeSensitivity::Medium, true).is_err());
 
         // Unrelated frequency contour should reject
         let other = synth_phrase(&[1800.0, 1400.0, 320.0], 160);

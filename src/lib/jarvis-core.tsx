@@ -14,6 +14,7 @@ interface JarvisCoreProps {
   binsRef: React.MutableRefObject<Uint8Array<ArrayBuffer>>;
   levelRef: React.MutableRefObject<number>;
   size?: number;
+  motion?: number;
 }
 
 type Particle = {
@@ -52,7 +53,7 @@ function surfaceNoise(x: number, y: number, z: number, t: number): number {
  * Monochrome silver/white in standby -> smooth transition to nnex.us orange (#F28B54 / #FFAB78)
  * when listening or transcribing, reacting organically to live voice energy.
  */
-export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCoreProps) {
+export function JarvisCore({ phase, binsRef, levelRef, size = 28, motion = 1 }: JarvisCoreProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -96,8 +97,8 @@ export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCorePr
           : p === "listening"
             ? 0.28 + smoothLevel * 0.55
             : 0.16;
-      rotY += dt * spin;
-      rotX = 0.25 + Math.sin(t * 0.35) * 0.16;
+      rotY += dt * spin * motion;
+      rotX = 0.25 + Math.sin(t * 0.35) * 0.16 * motion;
 
       const noiseSpeed =
         p === "transcribing" || p === "loading"
@@ -105,7 +106,7 @@ export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCorePr
           : p === "listening"
             ? 0.75 + smoothLevel * 1.25
             : 0.45;
-      noiseTime += dt * noiseSpeed;
+      noiseTime += dt * noiseSpeed * motion;
 
       ctx.save();
       ctx.scale(dpr, dpr);
@@ -116,7 +117,7 @@ export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCorePr
       const baseR = size * (0.375 + smoothLevel * 0.032);
       const dispAmp =
         p === "listening"
-          ? 0.075 + smoothLevel * 0.165
+          ? 0.075 + smoothLevel * 0.21 * motion
           : p === "transcribing" || p === "loading"
             ? 0.115
             : 0.055;
@@ -155,7 +156,7 @@ export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCorePr
         let dotSize = dotBase * (0.65 + rim * 0.55 + frontBias * 0.2);
 
         if (pt.spark && frontBias > 0.45) {
-          const twinkle = 0.65 + 0.35 * Math.sin(t * 5.2 + i);
+          const twinkle = 0.65 + 0.35 * Math.sin((motion ? t * 5.2 : 0) + i);
           alpha = Math.min(1, 0.78 + smoothLevel * 0.22) * twinkle;
           dotSize = dotBase * 1.45;
         }
@@ -178,7 +179,7 @@ export function JarvisCore({ phase, binsRef, levelRef, size = 28 }: JarvisCorePr
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [size, binsRef, levelRef]);
+  }, [size, binsRef, levelRef, motion]);
 
   return (
     <canvas

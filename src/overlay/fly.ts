@@ -17,7 +17,7 @@ function arc(from: Point, to: Point, steps: number, grow: number): Keyframe[] {
     const e = ease(t);
     const x = (1 - e) * (1 - e) * from.x + 2 * (1 - e) * e * ctrl.x + e * e * to.x;
     const y = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * ctrl.y + e * e * to.y;
-    const scale = (t < 0.25 ? 1 + t * 0.65 : 1.1625 - (t - 0.25) * 0.72) * grow;
+    const scale = (t < 0.3 ? 1 + t * 1.4 : 1.42 - (t - 0.3) * 1.05) * grow;
     frames.push({
       offset: t,
       opacity: t < 0.08 ? t / 0.08 : t > 0.85 ? (1 - t) / 0.15 : 1,
@@ -31,7 +31,7 @@ function arc(from: Point, to: Point, steps: number, grow: number): Keyframe[] {
  * Solta a bolinha de `from` até `to`. `onLand` dispara no instante do pouso (é quando o texto deve aparecer).
  * `pulse` recebe 0..1 para o núcleo Jarvis reagir ao lançamento. Resolve quando tudo termina.
  */
-export function flyOrb(from: Point, to: Point, pulse: (v: number) => void, onLand: () => void, source?: HTMLCanvasElement | null): Promise<void> {
+export function flyOrb(from: Point, to: Point, pulse: (v: number) => void, onLand: () => void, source?: HTMLCanvasElement | null, subtle = false): Promise<void> {
   const layer = document.createElement("div");
   layer.className = "nex-fly-layer";
   document.body.appendChild(layer);
@@ -49,7 +49,7 @@ export function flyOrb(from: Point, to: Point, pulse: (v: number) => void, onLan
   }
   el.style.opacity = "0";
   layer.appendChild(el);
-  const animation = el.animate(arc(from, to, 12, 1), { duration: FLIGHT_MS, fill: "both" });
+  const animation = el.animate(arc(from, to, 12, subtle ? 0.8 : 1), { duration: FLIGHT_MS, fill: "both" });
   void animation.finished.then(() => {
     el.remove();
     onLand();

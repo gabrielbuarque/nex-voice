@@ -13,13 +13,21 @@ export interface NexSettings {
   micName: string;
   pasteMode: PasteMode;
   silenceDelayMs: number;
+  adaptivePause: boolean;
   sounds: boolean;
+  soundWake: boolean;
+  soundSend: boolean;
+  soundError: boolean;
+  quietMode: boolean;
+  motionLevel: "off" | "subtle" | "normal";
+  islandSize: "small" | "normal" | "large";
   showStandbyPill: boolean;
   overlayStyle: "pill" | "dynamic-island";
   overlayPlacement: "top-center" | "bottom-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
   hotkey: string;
   onboardingDone: boolean;
   wakeWordEnabled: boolean;
+  wakePhrase: string;
   wakeSensitivity: WakeSensitivity;
   dictationSensitivity: WakeSensitivity;
   voiceMatchEnabled: boolean;
@@ -30,6 +38,9 @@ export interface NexSettings {
   polishInstruction: string;
   polishEffort: string;
   writingStyle: string;
+  writingProfiles: Array<{ name: string; instruction: string; app: string }>;
+  selectedWritingProfile: string;
+  autoWritingProfile: boolean;
 }
 
 export interface TrainingEvent {
@@ -78,6 +89,7 @@ export interface VoiceUiEvent {
 
 export interface DeliveredPayload {
   text: string;
+  original: string | null;
   latencyMs: number;
   engine: string;
 }
@@ -85,6 +97,10 @@ export interface DeliveredPayload {
 export const nexApi = {
   connectPolishPlan: () => invoke<PlanModel[]>("connect_polish_plan"),
   polishPlanModels: () => invoke<PlanModel[]>("polish_plan_models"),
+  testPolish: (text: string) => invoke<{ text: string; ms: number; model: string; effort: string }>("test_polish", { text }),
+  wakeFeedback: (correct: boolean) => invoke<void>("wake_feedback", { correct }),
+  clearWakeRejections: () => invoke<void>("clear_wake_rejections"),
+  setWakeTest: (enabled: boolean) => invoke<void>("set_wake_test", { enabled }),
   getSettings: () => invoke<NexSettings>("get_settings"),
   updateSettings: (patch: Partial<NexSettings>) => invoke<NexSettings>("update_settings", { patch }),
   getEngineStatus: () => invoke<EngineStatus>("get_engine_status"),
@@ -126,8 +142,13 @@ export const nexApi = {
     listen<TrainingEvent>("voice:training", (e) => cb(e.payload)),
   onWakeDiagnostic: (cb: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("voice:wake-diagnostic", (e) => cb(e.payload)),
+  onWakeFeedback: (cb: () => void): Promise<UnlistenFn> => listen("voice:wake-feedback", cb),
+  onWakeFeedbackCleared: (cb: () => void): Promise<UnlistenFn> => listen("voice:wake-feedback-cleared", cb),
+  onWakeTestResult: (cb: () => void): Promise<UnlistenFn> => listen("voice:wake-test-result", cb),
   onPolishTiming: (cb: (payload: { model: string; effort: string; ms: number; ok: boolean }) => void): Promise<UnlistenFn> =>
     listen("voice:polish-timing", (e) => cb(e.payload as { model: string; effort: string; ms: number; ok: boolean })),
+  onLatencyBreakdown: (cb: (payload: { transcriptionMs: number; reviewMs: number | null }) => void): Promise<UnlistenFn> =>
+    listen<{ transcriptionMs: number; reviewMs: number | null }>("voice:latency-breakdown", (e) => cb(e.payload)),
   onCountdown: (cb: (v: number) => void): Promise<UnlistenFn> =>
     listen<number>("voice:countdown", (e) => cb(e.payload)),
   onDelivered: (cb: (p: DeliveredPayload) => void): Promise<UnlistenFn> =>
