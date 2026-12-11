@@ -210,12 +210,12 @@ pub fn full_dtw_distance(a: &[[f32; BANDS]], b: &[[f32; BANDS]]) -> f32 {
 
 /// Subsequence DTW: finds the best-matching suffix of `stream` matching `template`
 /// ending near the end of `stream` (zero cost to start at any frame in `stream`).
-/// Returns `(normalized_distance, matched_start_idx)`.
-pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f32, usize) {
+/// Returns the distance and the bounds of the matched segment.
+pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f32, usize, usize) {
     let n = template.len();
     let m = stream.len();
     if n < 6 || m < (n * 6) / 10 {
-        return (2.0, 0);
+        return (f32::INFINITY, 0, 0);
     }
 
     let mut prev = vec![0.0f32; m + 1]; // zero cost to begin match at any stream offset
@@ -251,6 +251,7 @@ pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f
     let end_min = m.saturating_sub(6).max(1);
     let mut best_dist = f32::INFINITY;
     let mut best_start = 0usize;
+    let mut best_end = 0usize;
 
     for end_j in end_min..=m {
         let start_j = prev_start[end_j];
@@ -264,10 +265,28 @@ pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f
         if norm_dist < best_dist {
             best_dist = norm_dist;
             best_start = start_j;
+            best_end = end_j;
         }
     }
 
-    (best_dist, best_start)
+    // The unconstrained best path can be too short even when a valid match exists.
+    // Compare a small set of valid-length windows as well.
+    let min_len = (((n as f32) * 0.68) as usize).max(12);
+    let max_len = ((n as f32) * 1.55) as usize;
+    for end in (end_min..=m).step_by(3).chain(std::iter::once(m)) {
+        let upper = max_len.min(end);
+        if min_len > upper { continue; }
+        for len in (min_len..=upper).step_by(3).chain(std::iter::once(upper)) {
+            let start = end - len;
+            let dist = full_dtw_distance(template, &stream[start..end]);
+            if dist < best_dist {
+                best_dist = dist;
+                best_start = start;
+                best_end = end;
+            }
+        }
+    }
+    (best_dist, best_start, best_end)
 }
 
 /// Builds a calibrated personal WakeProfile from 3-5 recorded "Oi Nex" templates.
@@ -329,33 +348,41 @@ pub fn check_wake_match(
     noise_floor: f32,
     sensitivity: WakeSensitivity,
     enforce_voice_match: bool,
-) -> Option<f32> {
+) -> Result<f32, String> {
     if profile.templates.is_empty() || stream_frames.len() < 12 || stream_frames.len() != stream_rms.len() {
-        return None;
+        return Err("Amostras insuficientes para analisar".into());
     }
 
-    // Cap legacy saved profiles softly so tuning stays predictable
-    let effective_base = profile.base_dtw_threshold.min(0.32);
+    // Recompute from saved templates as older profiles may have a capped threshold.
+    let mut max_pair_distance = 0.0_f32;
+    for i in 0..profile.templates.len() {
+        for j in (i + 1)..profile.templates.len() {
+            max_pair_distance = max_pair_distance.max(full_dtw_distance(&profile.templates[i], &profile.templates[j]));
+        }
+    }
+    let effective_base = profile.base_dtw_threshold.max(max_pair_distance * 1.45 + 0.025).clamp(0.14, 0.60);
     let (mult, min_lim, max_lim, speaker_adj) = match sensitivity {
-        WakeSensitivity::Low => (0.84, 0.13, 0.27, 0.04),
-        WakeSensitivity::Medium => (0.94, 0.15, 0.31, 0.0),
-        WakeSensitivity::High => (1.08, 0.17, 0.36, -0.04),
+        WakeSensitivity::Low => (0.84, 0.13, 0.50, 0.04),
+        WakeSensitivity::Medium => (0.94, 0.15, 0.60, 0.0),
+        WakeSensitivity::High => (1.08, 0.17, 0.65, -0.04),
     };
     let dtw_limit = (effective_base * mult).clamp(min_lim, max_lim);
 
     let mut best_dist = f32::INFINITY;
     let mut best_start = 0usize;
+    let mut best_end = 0usize;
     let mut best_tpl_idx = 0usize;
     let mut hits = 0usize;
 
     for (idx, tpl) in profile.templates.iter().enumerate() {
-        let (dist, start) = subsequence_dtw(tpl, stream_frames);
+        let (dist, start, end) = subsequence_dtw(tpl, stream_frames);
         if dist <= dtw_limit {
             hits += 1;
         }
         if dist < best_dist {
             best_dist = dist;
             best_start = start;
+            best_end = end;
             best_tpl_idx = idx;
         }
     }
@@ -367,27 +394,27 @@ pub fn check_wake_match(
         WakeSensitivity::High => tpl_count.min(2).max(1),
     };
     if hits < min_hits || best_dist > dtw_limit {
-        return None;
+        return Err(if best_dist.is_finite() { format!("Frase diferente do treino: distância {best_dist:.3}, limite {dtw_limit:.3}, amostras compatíveis {hits}/{min_hits}") } else { "Aguardando trecho de voz com duração suficiente".into() });
     }
 
-    let matched_frames = &stream_frames[best_start..];
-    let matched_rms = &stream_rms[best_start..];
+    let matched_frames = &stream_frames[best_start..best_end];
+    let matched_rms = &stream_rms[best_start..best_end];
     if matched_frames.len() < 12 {
-        return None;
+        return Err("Trecho reconhecido curto demais".into());
     }
 
     // Verify real voiced energy in both halves so a lone "oi" + silence never fires
     let energy_thresh = (noise_floor * 2.0).max(0.010);
     let voiced_frames = matched_rms.iter().filter(|&&r| r >= energy_thresh).count();
     if voiced_frames < 6 {
-        return None;
+        return Err(format!("Voz baixa: {voiced_frames} quadros acima de {energy_thresh:.4}"));
     }
 
     let mid_stream = matched_rms.len() / 2;
     let first_half_voiced = matched_rms[..mid_stream].iter().filter(|&&r| r >= energy_thresh).count();
     let second_half_voiced = matched_rms[mid_stream..].iter().filter(|&&r| r >= energy_thresh).count();
     if first_half_voiced < 2 || second_half_voiced < 2 {
-        return None;
+        return Err("Voz insuficiente em uma das partes da frase".into());
     }
 
     // On Low sensitivity, tighten slightly during continuous mid-sentence chatter
@@ -395,7 +422,7 @@ pub fn check_wake_match(
         let pre = &stream_rms[best_start - 6..best_start];
         let loud_pre = pre.iter().filter(|&&r| r >= energy_thresh * 1.6).count();
         if loud_pre >= 5 && best_dist > dtw_limit * 0.88 {
-            return None;
+            return Err("Fala contínua antes da frase".into());
         }
     }
 
@@ -413,7 +440,7 @@ pub fn check_wake_match(
         );
         let part_limit = dtw_limit * 1.42;
         if d_head > part_limit || d_tail > part_limit {
-            return None;
+            return Err(format!("Início ou fim diferente do treino: {d_head:.3}/{d_tail:.3}, limite {part_limit:.3}"));
         }
     }
 
@@ -422,16 +449,31 @@ pub fn check_wake_match(
         let sim = cosine_sim(&mean_timbre(matched_frames), &profile.voice_centroid);
         let eff_speaker = (profile.speaker_threshold + speaker_adj).clamp(0.48, 0.82);
         if sim < eff_speaker {
-            return None;
+            return Err(format!("Voice Match recusou: {sim:.3}, mínimo {eff_speaker:.3}"));
         }
     }
 
-    Some(best_dist)
+    Ok(best_dist)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_valid_length_when_unconstrained_path_is_too_short() {
+        let mut a = [0.0; BANDS];
+        a[0] = 1.0;
+        let mut b = [0.0; BANDS];
+        b[1] = 1.0;
+        let template = vec![a; 30];
+        let mut stream = vec![b; 39];
+        stream.push(a);
+        let (distance, start, end) = subsequence_dtw(&template, &stream);
+        assert!(distance.is_finite());
+        assert!(end - start >= 20);
+        assert!(end <= stream.len());
+    }
 
     fn synth_phrase(freqs: &[f32], dur_per_tone_ms: usize) -> Vec<f32> {
         let samples_per = (WAKE_SAMPLE_RATE as usize * dur_per_tone_ms) / 1000;
@@ -464,7 +506,7 @@ mod tests {
             rms_list.push(r);
             off += HOP_LEN;
         }
-        assert!(check_wake_match(&profile, &frames, &rms_list, 0.005, WakeSensitivity::Medium, true).is_some());
+        assert!(check_wake_match(&profile, &frames, &rms_list, 0.005, WakeSensitivity::Medium, true).is_ok());
 
         // Unrelated frequency contour should reject
         let other = synth_phrase(&[1800.0, 1400.0, 320.0], 160);
@@ -477,7 +519,7 @@ mod tests {
             orms.push(r);
             ooff += HOP_LEN;
         }
-        assert!(check_wake_match(&profile, &oframes, &orms, 0.005, WakeSensitivity::Medium, true).is_none());
+        assert!(check_wake_match(&profile, &oframes, &orms, 0.005, WakeSensitivity::Medium, true).is_err());
 
         // Partial match ("Oi" followed by a completely different ending) must reject
         let partial = synth_phrase(&[262.0, 260.0, 2400.0], 160);
@@ -490,6 +532,6 @@ mod tests {
             prms.push(r);
             poff += HOP_LEN;
         }
-        assert!(check_wake_match(&profile, &pframes, &prms, 0.005, WakeSensitivity::Low, true).is_none());
+        assert!(check_wake_match(&profile, &pframes, &prms, 0.005, WakeSensitivity::Low, true).is_err());
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "nex-voice"
-version = "0.0.3"
+version = "0.0.4"
 description = "Ultra-fast native Rust + Tauri v2 hands-free voice dictation for Windows & macOS."
 authors = ["Gabriel Buarque"]
 license = "MIT"
@@ -33,6 +33,7 @@ rand = "0.8"
 dirs = "5"
 url = "2"
 open = "5"
+jsonwebtoken = "9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

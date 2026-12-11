@@ -8,6 +8,7 @@ import {
   type MicInfo,
   type NexSettings,
   type TrainingEvent,
+  type PlanModel,
   type WakeSensitivity,
 } from "../lib/tauri-api";
 
@@ -148,6 +149,13 @@ export function SettingsApp() {
   const [dictBusy, setDictBusy] = useState(false);
 
   const [training, setTraining] = useState<TrainingEvent | null>(null);
+  const [polishModels, setPolishModels] = useState<PlanModel[]>([]);
+  const [polishError, setPolishError] = useState("");
+  const [polishBusy, setPolishBusy] = useState(false);
+  const [polishTimes, setPolishTimes] = useState<Array<{ model: string; effort: string; ms: number }>>(() => {
+    try { return JSON.parse(localStorage.getItem("nex-polish-times") || "[]"); } catch { return []; }
+  });
+  const [wakeDiagnostics, setWakeDiagnostics] = useState<string[]>([]);
   const [groqInput, setGroqInput] = useState("");
   const [openaiInput, setOpenaiInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
@@ -163,6 +171,7 @@ export function SettingsApp() {
 
   useEffect(() => {
     void nexApi.getSettings().then(setSettings);
+    void nexApi.polishPlanModels().then(setPolishModels).catch(() => {});
     void nexApi.getEngineStatus().then(setStatus);
     void nexApi.getMicrophones().then(setMics);
     void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
@@ -197,6 +206,15 @@ export function SettingsApp() {
       }),
       nexApi.onVoiceState((ev) => setVoicePhase(ev.phase)),
       nexApi.onTraining(setTraining),
+      nexApi.onPolishTiming((result) => {
+        if (!result.ok) return;
+        setPolishTimes((previous) => {
+          const next = [result, ...previous].slice(0, 100);
+          localStorage.setItem("nex-polish-times", JSON.stringify(next));
+          return next;
+        });
+      }),
+      nexApi.onWakeDiagnostic((message) => setWakeDiagnostics((previous) => [message, ...previous].slice(0, 8))),
       nexApi.onDelivered((payload) => {
         setLastTrial({ latencyMs: payload.latencyMs, engine: payload.engine });
         setHistory((prev) => appendHistory(prev, payload));
@@ -545,6 +563,8 @@ export function SettingsApp() {
                     <div className="nx-meta" style={{ marginTop: 3 }}>
                       {isTraining
                         ? training?.hint || "fale no seu tom normal"
+                        : training && !training.completed
+                          ? training.hint
                         : voiceTrained
                           ? 'Pronto para "Oi Nex"'
                           : "Processado localmente no seu PC."}
@@ -919,6 +939,23 @@ export function SettingsApp() {
               </div>
             </div>
 
+            <section className="nx-list" aria-live="polite">
+              <div className="nx-row">
+                <div>
+                  <span className="nx-row-title">Treino do “Oi Nex”</span>
+                  <div className="nx-meta">
+                    {training?.active
+                      ? `${Math.min(training.step + 1, training.total)} de ${training.total} · ${training.hint}`
+                      : training && !training.completed
+                        ? training.hint
+                        : settings.wakeProfileSamples > 0
+                          ? 'Treinado. Teste dizendo “Oi Nex” no seu ambiente de uso.'
+                          : 'Treine dizendo “Oi Nex” 5 vezes, com uma pausa entre cada uma.'}
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span className="nx-section-label">Mãos livres</span>
               <div className="nx-list">
@@ -945,13 +982,17 @@ export function SettingsApp() {
                   />
                 </div>
                 <div className="nx-row">
-                  <span className="nx-row-title">Sensibilidade</span>
-                  <div className="nx-seg">
+                  <div>
+                    <span className="nx-row-title">Sensibilidade do “Oi Nex”</span>
+                    <div className="nx-meta">Alta facilita a ativação, mas pode ativar por engano.</div>
+                  </div>
+                  <div className="nx-seg" role="group" aria-label="Sensibilidade do Oi Nex">
                     {SENSITIVITY_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
                         className={"nx-seg-btn" + (settings.wakeSensitivity === opt.value ? " is-selected" : "")}
+                        aria-pressed={settings.wakeSensitivity === opt.value}
                         onClick={() => patch({ wakeSensitivity: opt.value })}
                       >
                         {opt.label}
@@ -960,11 +1001,38 @@ export function SettingsApp() {
                   </div>
                 </div>
               </div>
+              <div className="nx-list" aria-live="polite">
+                <div className="nx-row">
+                  <div>
+                    <span className="nx-row-title">Diagnóstico do “Oi Nex”</span>
+                    <div className="nx-meta">Fale “Oi Nex” para ver o resultado. Áudio não é salvo.</div>
+                    {!settings.wakeWordEnabled || settings.wakeProfileSamples === 0
+                      ? <div className="nx-meta">Ative o “Oi Nex” e conclua o treino para testar.</div>
+                      : wakeDiagnostics.length === 0
+                        ? <div className="nx-meta">Aguardando som do microfone.</div>
+                        : wakeDiagnostics.map((line, index) => <div className="nx-meta" key={index}>{line}</div>)}
+                  </div>
+                  <button type="button" className="nx-btn is-sm" onClick={() => setWakeDiagnostics([])}>Limpar</button>
+                </div>
+              </div>
             </section>
 
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span className="nx-section-label">Entrega</span>
               <div className="nx-list">
+                <div className="nx-row">
+                  <div>
+                    <span className="nx-row-title">Sensibilidade do ditado</span>
+                    <div className="nx-meta">Alta detecta fala mais baixa; baixa reduz a influência do ruído.</div>
+                  </div>
+                  <div className="nx-seg" role="group" aria-label="Sensibilidade do ditado">
+                    {SENSITIVITY_OPTIONS.map((opt) => (
+                      <button key={opt.value} type="button" className={"nx-seg-btn" + (settings.dictationSensitivity === opt.value ? " is-selected" : "")} aria-pressed={settings.dictationSensitivity === opt.value} onClick={() => patch({ dictationSensitivity: opt.value })}>
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {isMac && (
                   <div className="nx-row">
                     <div>
@@ -1163,6 +1231,60 @@ export function SettingsApp() {
             <div className="nx-page-head">
               <h1 className="nx-heading">Motores</h1>
             </div>
+
+            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="nx-section-label">Revisão do ditado</span>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <div><span className="nx-row-title">Usar plano ChatGPT</span><div className="nx-meta">Revisa o texto antes de colar e usa a franquia do seu plano.</div></div>
+                  <button type="button" className="nx-btn is-sm" disabled={polishBusy} onClick={() => {
+                    setPolishBusy(true); setPolishError("");
+                    void nexApi.connectPolishPlan().then(async (models) => {
+                      setPolishModels(models);
+                      const selected = models.find((m) => m.slug === settings.polishModel) ?? models.find((m) => m.slug === "gpt-5.6-luna") ?? models[0];
+                      if (selected) setSettings(await nexApi.updateSettings({ polishModel: selected.slug }));
+                      else setPolishError("Nenhum modelo disponível nesta conta.");
+                    }).catch((err) => setPolishError(String(err))).finally(() => setPolishBusy(false));
+                  }}>{polishBusy ? "Conectando…" : polishModels.length ? "Reconectar" : "Conectar ChatGPT"}</button>
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Revisar automaticamente</span>
+                  <Switch checked={settings.smartFormatEnabled} onChange={(v) => {
+                    if (v && !settings.polishModel) { setPolishError("Conecte o plano e selecione um modelo primeiro."); return; }
+                    patch({ smartFormatEnabled: v });
+                  }} label="Revisar automaticamente" />
+                </div>
+                <div className="nx-row">
+                  <span className="nx-row-title">Modelo</span>
+                  <select className="nx-select" value={settings.polishModel} onChange={(e) => patch({ polishModel: e.target.value })} disabled={!polishModels.length}>
+                    {!polishModels.length && <option value={settings.polishModel}>Conecte o ChatGPT</option>}
+                    {polishModels.map((m) => <option key={m.slug} value={m.slug}>{m.name}{m.slug === "gpt-5.6-luna" ? " · sugerido para testar" : ""}</option>)}
+                  </select>
+                </div>
+                <div className="nx-row">
+                  <div><span className="nx-row-title">Esforço de raciocínio</span><div className="nx-meta">Mais esforço pode aumentar a espera. A disponibilidade depende do modelo.</div></div>
+                  <select className="nx-select" value={settings.polishEffort} onChange={(e) => patch({ polishEffort: e.target.value })}>
+                    <option value="none">Nenhum</option><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option>
+                  </select>
+                </div>
+                <div className="nx-row" style={{ display: "block" }}>
+                  <span className="nx-row-title">Tempo de revisão</span>
+                  <div className="nx-meta">Tempo total por revisão concluída, medido neste dispositivo.</div>
+                  {polishModels.map((m) => {
+                    const samples = polishTimes.filter((t) => t.model === m.slug && t.effort === settings.polishEffort);
+                    if (!samples.length) return null;
+                    const average = samples.reduce((total, t) => total + t.ms, 0) / samples.length;
+                    return <div className="nx-meta" key={m.slug}>{m.name}: {(average / 1000).toFixed(1)}s em média · {samples.length} {samples.length === 1 ? "ditado" : "ditados"}</div>;
+                  })}
+                </div>
+                <div className="nx-row" style={{ display: "block" }}>
+                  <label className="nx-row-title" htmlFor="polish-instruction">Instrução para revisão</label>
+                  <div className="nx-meta">Como o texto deve ser escrito. O ditado é enviado separadamente.</div>
+                  <textarea id="polish-instruction" className="nx-input" style={{ width: "100%", minHeight: 88, marginTop: 8 }} defaultValue={settings.polishInstruction} onBlur={(e) => patch({ polishInstruction: e.target.value })} placeholder="Ex.: preserve meu tom informal e corrija a pontuação." />
+                </div>
+                {polishError && <div className="nx-row"><span className="nx-error">{polishError}</span></div>}
+              </div>
+            </section>
 
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span className="nx-section-label">Geral</span>

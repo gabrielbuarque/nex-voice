@@ -58,6 +58,8 @@ pub struct NexSettings {
     pub wake_word_enabled: bool,
     #[serde(default)]
     pub wake_sensitivity: WakeSensitivity,
+    #[serde(default)]
+    pub dictation_sensitivity: WakeSensitivity,
     #[serde(default = "default_true")]
     pub voice_match_enabled: bool,
     #[serde(default)]
@@ -66,6 +68,12 @@ pub struct NexSettings {
     pub dictionary: Vec<DictionaryEntry>,
     #[serde(default)]
     pub smart_format_enabled: bool,
+    #[serde(default)]
+    pub polish_model: String,
+    #[serde(default)]
+    pub polish_instruction: String,
+    #[serde(default = "default_polish_effort")]
+    pub polish_effort: String,
     #[serde(default)]
     pub writing_style: String,
 }
@@ -109,6 +117,7 @@ mod overlay_tests {
 fn default_true() -> bool {
     true
 }
+fn default_polish_effort() -> String { "low".into() }
 
 impl Default for NexSettings {
     fn default() -> Self {
@@ -126,10 +135,14 @@ impl Default for NexSettings {
             onboarding_done: false,
             wake_word_enabled: true,
             wake_sensitivity: WakeSensitivity::Medium,
+            dictation_sensitivity: WakeSensitivity::Medium,
             voice_match_enabled: true,
             wake_profile_samples: 0,
             dictionary: Vec::new(),
             smart_format_enabled: false,
+            polish_model: String::new(),
+            polish_instruction: String::new(),
+            polish_effort: default_polish_effort(),
             writing_style: String::new(),
         }
     }
@@ -151,9 +164,13 @@ pub struct SettingsPatch {
     pub onboarding_done: Option<bool>,
     pub wake_word_enabled: Option<bool>,
     pub wake_sensitivity: Option<WakeSensitivity>,
+    pub dictation_sensitivity: Option<WakeSensitivity>,
     pub voice_match_enabled: Option<bool>,
     pub dictionary: Option<Vec<DictionaryEntry>>,
     pub smart_format_enabled: Option<bool>,
+    pub polish_model: Option<String>,
+    pub polish_instruction: Option<String>,
+    pub polish_effort: Option<String>,
     pub writing_style: Option<String>,
 }
 
@@ -162,6 +179,9 @@ impl NexSettings {
         if let Some(v) = patch.overlay_style { self.overlay_style = v; }
         if let Some(v) = patch.overlay_placement { self.overlay_placement = v; }
         if let Some(v) = patch.smart_format_enabled { self.smart_format_enabled = v; }
+        if let Some(v) = patch.polish_model { self.polish_model = v.chars().take(128).collect(); }
+        if let Some(v) = patch.polish_instruction { self.polish_instruction = v.chars().take(6000).collect(); }
+        if let Some(v) = patch.polish_effort { if matches!(v.as_str(), "none" | "low" | "medium" | "high") { self.polish_effort = v; } }
         if let Some(v) = patch.writing_style { self.writing_style = v.chars().take(6000).collect(); }
         if let Some(entries) = patch.dictionary {
             self.dictionary = entries.into_iter().filter_map(|entry| {
@@ -202,6 +222,9 @@ impl NexSettings {
         }
         if let Some(v) = patch.wake_sensitivity {
             self.wake_sensitivity = v;
+        }
+        if let Some(v) = patch.dictation_sensitivity {
+            self.dictation_sensitivity = v;
         }
         if let Some(v) = patch.voice_match_enabled {
             self.voice_match_enabled = v;

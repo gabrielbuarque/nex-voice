@@ -4,6 +4,7 @@ mod paste;
 mod realtime;
 mod store;
 mod transcribe;
+mod plan_auth;
 mod dictionary;
 mod polish;
 mod wakeword;
@@ -170,6 +171,7 @@ fn sync_wake_settings_to_audio(state: &AppState) {
             if let Ok(mut rec) = handle.recording.lock() {
                 rec.wake_enabled = settings.wake_word_enabled;
                 rec.wake_sensitivity = settings.wake_sensitivity;
+                rec.dictation_sensitivity = settings.dictation_sensitivity;
                 rec.voice_match_enabled = settings.voice_match_enabled;
                 rec.wake_profile = profile;
             }
@@ -192,10 +194,12 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), Strin
 
     let app_level = app.clone();
     let app_wake = app.clone();
+    let app_diagnostic = app.clone();
     match spawn_audio_capture(
         settings.mic_name,
         settings.wake_word_enabled,
         settings.wake_sensitivity,
+        settings.dictation_sensitivity,
         settings.voice_match_enabled,
         profile,
         move |level_payload| {
@@ -203,6 +207,10 @@ fn start_or_restart_audio(app: &AppHandle, state: &AppState) -> Result<(), Strin
         },
         move || {
             begin_or_finish_listening(app_wake.clone());
+        },
+        move |message| {
+            eprintln!("[oi-nex] {message}");
+            let _ = app_diagnostic.emit("voice:wake-diagnostic", message);
         },
     ) {
         Ok(handle) => {
@@ -754,6 +762,9 @@ async fn finish_listening(app: AppHandle) {
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             let polish_started = Instant::now();
             let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            if settings.smart_format_enabled && !settings.polish_model.is_empty() {
+                let _ = app.emit("voice:polish-timing", serde_json::json!({"model": settings.polish_model, "effort": settings.polish_effort, "ms": polish_started.elapsed().as_millis() as u64, "ok": polish_error.is_none()}));
+            }
             let latency_ms = latency_ms.saturating_add(polish_started.elapsed().as_millis() as u64);
             let review_failed = polish_error.is_some();
             let clean = dictionary::apply(&polished, &settings.dictionary);
@@ -1006,17 +1017,30 @@ fn begin_wake_training_internal(app: AppHandle) {
                     .map(|d| d.as_millis() as u64)
                     .unwrap_or(0);
 
+                let mut training_error = None;
                 if let Some(profile) = build_wake_profile(templates, now_ms) {
                     let count = profile.sample_count;
-                    let _ = save_wake_profile(Some(&profile));
-                    if let Ok(mut s) = state.settings.lock() {
-                        s.wake_profile_samples = count;
-                        s.wake_word_enabled = true;
-                        let _ = save_settings(&s);
-                        let _ = app_watch.emit("settings:changed", s.clone());
+                    if let Err(err) = save_wake_profile(Some(&profile)) {
+                        training_error = Some(err);
+                    } else {
+                        if let Ok(mut s) = state.settings.lock() {
+                            let mut next = s.clone();
+                            next.wake_profile_samples = count;
+                            next.wake_word_enabled = true;
+                            if let Err(err) = save_settings(&next) {
+                                training_error = Some(err);
+                            } else {
+                                *s = next;
+                                let _ = app_watch.emit("settings:changed", s.clone());
+                            }
+                        } else {
+                            training_error = Some("Não foi possível atualizar as configurações.".into());
+                        }
+                        sync_wake_settings_to_audio(&state);
+                        rebuild_tray_menu(&app_watch, &state);
                     }
-                    sync_wake_settings_to_audio(&state);
-                    rebuild_tray_menu(&app_watch, &state);
+                } else {
+                    training_error = Some("Não foi possível criar o perfil. Tente treinar novamente.".into());
                 }
 
                 emit_training(
@@ -1025,8 +1049,8 @@ fn begin_wake_training_internal(app: AppHandle) {
                         active: false,
                         step: TRAINING_TOTAL,
                         total: TRAINING_TOTAL,
-                        hint: "Voz calibrada! Agora é só falar \"Oi Nex\".".into(),
-                        completed: true,
+                        hint: training_error.clone().unwrap_or_else(|| "Treino salvo. Teste dizendo \"Oi Nex\".".into()),
+                        completed: training_error.is_none(),
                     },
                 );
                 break;
@@ -1103,6 +1127,17 @@ fn get_settings(state: State<'_, AppState>) -> NexSettings {
 }
 
 #[tauri::command]
+async fn connect_polish_plan() -> Result<Vec<plan_auth::PlanModel>, String> {
+    plan_auth::connect().await?;
+    plan_auth::models().await
+}
+
+#[tauri::command]
+async fn polish_plan_models() -> Result<Vec<plan_auth::PlanModel>, String> {
+    plan_auth::models().await
+}
+
+#[tauri::command]
 async fn update_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1113,6 +1148,7 @@ async fn update_settings(
     let hotkey_changed = patch.hotkey.clone();
     let wake_changed = patch.wake_word_enabled.is_some()
         || patch.wake_sensitivity.is_some()
+        || patch.dictation_sensitivity.is_some()
         || patch.voice_match_enabled.is_some();
     let tray_changed = mic_changed || wake_changed || hotkey_changed.is_some() || patch.paste_mode.is_some();
 
@@ -1453,6 +1489,9 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         Ok((text, latency_ms, eng)) if !text.trim().is_empty() => {
             let polish_started = Instant::now();
             let (polished, polish_error) = polish::format_if_enabled(text.trim(), &settings).await;
+            if settings.smart_format_enabled && !settings.polish_model.is_empty() {
+                let _ = app.emit("voice:polish-timing", serde_json::json!({"model": settings.polish_model, "effort": settings.polish_effort, "ms": polish_started.elapsed().as_millis() as u64, "ok": polish_error.is_none()}));
+            }
             let latency_ms = latency_ms.saturating_add(polish_started.elapsed().as_millis() as u64);
             let txt = dictionary::apply(&polished, &settings.dictionary);
             let mode = settings.paste_mode;
@@ -1644,6 +1683,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            connect_polish_plan,
+            polish_plan_models,
             get_settings,
             update_settings,
             get_engine_status,

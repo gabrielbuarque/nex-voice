@@ -215,6 +215,7 @@ pub struct RecordingState {
     // Wake-word live detection state
     pub wake_enabled: bool,
     pub wake_sensitivity: WakeSensitivity,
+    pub dictation_sensitivity: WakeSensitivity,
     pub voice_match_enabled: bool,
     pub wake_profile: Option<WakeProfile>,
     pub wake_cooldown_until: Instant,
@@ -241,6 +242,7 @@ impl Default for RecordingState {
             on_pcm24k: None,
             wake_enabled: true,
             wake_sensitivity: WakeSensitivity::Medium,
+            dictation_sensitivity: WakeSensitivity::Medium,
             voice_match_enabled: true,
             wake_profile: None,
             wake_cooldown_until: now,
@@ -377,23 +379,27 @@ where
 /// Starts a single native `cpal` capture thread for the chosen microphone (or system default).
 /// Offloads Subsequence DTW wake-word matching to a dedicated worker thread so the audio callback
 /// never stalls, and batches Realtime PCM24k frames into ~90ms chunks for low-latency streaming.
-pub fn spawn_audio_capture<F, W>(
+pub fn spawn_audio_capture<F, W, D>(
     preferred_mic: String,
     initial_wake_enabled: bool,
     initial_sensitivity: WakeSensitivity,
+    initial_dictation_sensitivity: WakeSensitivity,
     initial_voice_match: bool,
     initial_profile: Option<WakeProfile>,
     on_level: F,
     on_wake: W,
+    on_wake_diagnostic: D,
 ) -> Result<AudioCaptureHandle, String>
 where
     F: Fn(AudioLevelPayload) + Send + Sync + 'static,
     W: Fn() + Send + Sync + 'static,
+    D: Fn(String) + Send + Sync + 'static,
 {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let mut init_rec = RecordingState::default();
     init_rec.wake_enabled = initial_wake_enabled;
     init_rec.wake_sensitivity = initial_sensitivity;
+    init_rec.dictation_sensitivity = initial_dictation_sensitivity;
     init_rec.voice_match_enabled = initial_voice_match;
     init_rec.wake_profile = initial_profile;
     let recording = Arc::new(Mutex::new(init_rec));
@@ -451,6 +457,7 @@ where
             let mut frames = VecDeque::<[f32; BANDS]>::with_capacity(90);
             let mut rms_q = VecDeque::<f32>::with_capacity(90);
             let mut last_check = Instant::now();
+            let mut last_diagnostic = Instant::now() - Duration::from_secs(1);
 
             while !stop_worker.load(Ordering::Relaxed) {
                 let chunk = match wake_rx.recv_timeout(Duration::from_millis(80)) {
@@ -461,14 +468,17 @@ where
 
                 pending_16k.extend_from_slice(&chunk);
                 while pending_16k.len() >= FRAME_LEN {
-                    if let Some((feat, f_rms)) = extract_frame_features(&pending_16k[..FRAME_LEN]) {
-                        if frames.len() >= 80 {
-                            frames.pop_front();
-                            rms_q.pop_front();
-                        }
-                        frames.push_back(feat);
-                        rms_q.push_back(f_rms);
+                    let frame = &pending_16k[..FRAME_LEN];
+                    let (feat, f_rms) = extract_frame_features(frame).unwrap_or_else(|| {
+                        let rms = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME_LEN as f32).sqrt();
+                        ([0.0; BANDS], rms)
+                    });
+                    if frames.len() >= 80 {
+                        frames.pop_front();
+                        rms_q.pop_front();
                     }
+                    frames.push_back(feat);
+                    rms_q.push_back(f_rms);
                     pending_16k.drain(..HOP_LEN);
                 }
 
@@ -500,9 +510,17 @@ where
 
                 let f_vec: Vec<[f32; BANDS]> = frames.iter().copied().collect();
                 let r_vec: Vec<f32> = rms_q.iter().copied().collect();
-                if check_wake_match(&profile, &f_vec, &r_vec, noise_floor, sensitivity, voice_match)
-                    .is_some()
-                {
+                let result = check_wake_match(&profile, &f_vec, &r_vec, noise_floor, sensitivity, voice_match);
+                let peak = r_vec.iter().rev().take(5).copied().fold(0.0_f32, f32::max);
+                if result.is_ok() || (peak >= (noise_floor * 1.5).max(0.008) && last_diagnostic.elapsed() >= Duration::from_millis(500)) {
+                    let detail = match &result {
+                        Ok(distance) => format!("Reconhecido: distância {distance:.3}"),
+                        Err(reason) => reason.clone(),
+                    };
+                    on_wake_diagnostic(format!("{detail} | nível {peak:.4}, ruído {noise_floor:.4}"));
+                    last_diagnostic = Instant::now();
+                }
+                if result.is_ok() {
                     frames.clear();
                     rms_q.clear();
                     pending_16k.clear();
@@ -543,7 +561,12 @@ where
                         st.training_last_speech = Instant::now();
                     }
                 } else if st.active {
-                    let speech_thresh = (st.noise_floor * 2.3).max(0.013);
+                    let (multiplier, minimum) = match st.dictation_sensitivity {
+                        WakeSensitivity::Low => (3.2, 0.020),
+                        WakeSensitivity::Medium => (2.3, 0.013),
+                        WakeSensitivity::High => (1.5, 0.006),
+                    };
+                    let speech_thresh = (st.noise_floor * multiplier).max(minimum);
                     let start_idx = st.samples.len();
                     st.samples.extend_from_slice(&mono);
                     if rms >= speech_thresh {

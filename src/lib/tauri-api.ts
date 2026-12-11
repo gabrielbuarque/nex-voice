@@ -21,10 +21,14 @@ export interface NexSettings {
   onboardingDone: boolean;
   wakeWordEnabled: boolean;
   wakeSensitivity: WakeSensitivity;
+  dictationSensitivity: WakeSensitivity;
   voiceMatchEnabled: boolean;
   wakeProfileSamples: number;
   dictionary: Array<{ from: string; to: string }>;
   smartFormatEnabled: boolean;
+  polishModel: string;
+  polishInstruction: string;
+  polishEffort: string;
   writingStyle: string;
 }
 
@@ -35,6 +39,8 @@ export interface TrainingEvent {
   hint: string;
   completed: boolean;
 }
+
+export interface PlanModel { slug: string; name: string }
 
 export interface ChatGptAuthStatus {
   connected: boolean;
@@ -77,6 +83,8 @@ export interface DeliveredPayload {
 }
 
 export const nexApi = {
+  connectPolishPlan: () => invoke<PlanModel[]>("connect_polish_plan"),
+  polishPlanModels: () => invoke<PlanModel[]>("polish_plan_models"),
   getSettings: () => invoke<NexSettings>("get_settings"),
   updateSettings: (patch: Partial<NexSettings>) => invoke<NexSettings>("update_settings", { patch }),
   getEngineStatus: () => invoke<EngineStatus>("get_engine_status"),
@@ -116,6 +124,10 @@ export const nexApi = {
     listen<VoiceUiEvent>("voice:state", (e) => cb(e.payload)),
   onTraining: (cb: (ev: TrainingEvent) => void): Promise<UnlistenFn> =>
     listen<TrainingEvent>("voice:training", (e) => cb(e.payload)),
+  onWakeDiagnostic: (cb: (message: string) => void): Promise<UnlistenFn> =>
+    listen<string>("voice:wake-diagnostic", (e) => cb(e.payload)),
+  onPolishTiming: (cb: (payload: { model: string; effort: string; ms: number; ok: boolean }) => void): Promise<UnlistenFn> =>
+    listen("voice:polish-timing", (e) => cb(e.payload as { model: string; effort: string; ms: number; ok: boolean })),
   onCountdown: (cb: (v: number) => void): Promise<UnlistenFn> =>
     listen<number>("voice:countdown", (e) => cb(e.payload)),
   onDelivered: (cb: (p: DeliveredPayload) => void): Promise<UnlistenFn> =>

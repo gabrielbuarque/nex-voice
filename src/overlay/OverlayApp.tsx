@@ -133,13 +133,14 @@ export function OverlayApp() {
         const target = await nexApi.flyPrepare();
         if (!target?.onScreen) return;
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const core = document.querySelector(".nex-hud-inner canvas")?.getBoundingClientRect();
+        const coreCanvas = document.querySelector<HTMLCanvasElement>(".nex-hud-inner canvas");
+        const core = coreCanvas?.getBoundingClientRect();
         const from = core
           ? { x: core.left + core.width / 2, y: core.top + core.height / 2 }
           : { x: window.innerWidth / 2, y: 17 };
         await flyOrb(from, { x: target.x, y: target.y }, (v) => {
           levelRef.current = Math.max(levelRef.current, v);
-        }, land);
+        }, land, coreCanvas);
       } catch (error) {
         console.error("Fly animation failed", error);
       } finally {
@@ -159,7 +160,7 @@ export function OverlayApp() {
     const el = innerRef.current;
     if (!el) return;
     const measure = () => {
-      const w = Math.ceil(el.getBoundingClientRect().width) + 2;
+      const w = Math.min(496, Math.ceil(el.getBoundingClientRect().width));
       if (w > 20) setPillWidth(w);
     };
     measure();
@@ -253,7 +254,7 @@ export function OverlayApp() {
               </div>
             )}
           </div>
-          <p className="nex-island-text">{preview}</p>
+          <p className="nex-island-text"><bdi dir="auto">{preview}</bdi></p>
         </div>
         ) : (
         <div className="nex-hud-inner" ref={innerRef}>

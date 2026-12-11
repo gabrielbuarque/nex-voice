@@ -92,6 +92,8 @@ body,
 
 .nex-hud-inner {
   display: inline-flex;
+  flex: none;
+  max-width: 496px;
   align-items: center;
   gap: 8px;
   padding: 0 12px 0 7px;
@@ -315,15 +317,12 @@ body,
 
 /* Animação de envio: bolinha que sai da ilha e pousa no campo de texto */
 .nex-fly-layer { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
-.nex-fly-orb, .nex-fly-trail { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform, opacity; }
+.nex-fly-orb, .nex-fly-core { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform, opacity; }
 .nex-fly-orb {
-  width: 16px; height: 16px;
-  background: radial-gradient(circle at 36% 30%, #ffd9bf, #f28b54 55%, #c4561f);
-  box-shadow: 0 0 0 4px rgba(242, 139, 84, 0.16), 0 0 22px rgba(242, 139, 84, 0.75);
+  width: 8px; height: 8px;
+  background: #f28b54;
+  box-shadow: 0 3px 9px rgba(0, 0, 0, 0.28);
 }
-.nex-fly-trail { width: 12px; height: 12px; background: #f28b54; filter: blur(1px); }
-.nex-fly-dust { position: absolute; width: 4px; height: 4px; border-radius: 50%; will-change: transform, opacity; }
-.nex-fly-ring { position: absolute; width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid #f28b54; will-change: transform, opacity; }
 
 .nex-eq { display: inline-flex; gap: 3px; align-items: center; height: 16px; flex: none; }
 .nex-eq i { width: 3px; border-radius: 2px; background: #f28b54; animation: nex-eq 900ms ease-in-out infinite; }

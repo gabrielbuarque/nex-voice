@@ -2,6 +2,21 @@
 
 All notable changes to Nex Voice are documented in this file.
 
+## [0.0.4] - 2026-12-11
+
+### Added
+- ChatGPT plan connection for optional dictation polishing, with model, reasoning effort, custom instructions and locally measured review times.
+- Wake-word diagnostics and separate sensitivity controls for wake detection and dictation.
+
+### Changed
+- Calibrate wake-word matching against variation in the saved voice samples.
+- Refine the Dynamic Island text and the particle-core delivery animation.
+
+### Fixed
+- Prevent the Dynamic Island from repeatedly growing during width measurement.
+- Preserve valid wake-word match boundaries and advance the audio window through silence.
+- Store the ChatGPT plan connection in bounded OS-keyring entries.
+
 ## [0.0.3] - 2026-12-09
 
 ### Added

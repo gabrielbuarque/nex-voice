@@ -32,13 +32,14 @@ pub fn foreground_anchor() -> Option<(i32, i32, bool)> {
                 return Some((pt.x, pt.y, true));
             }
         }
-        // Apps sem cursor exposto (Chrome, Electron): o mouse costuma estar no campo que o usuário clicou.
+        // Apps sem cursor exposto (Chrome, Electron): só use o mouse dentro da janela em foco.
+        let mut rc: RECT = std::mem::zeroed();
+        let has_rect = GetWindowRect(hwnd, &mut rc) != 0;
         let mut cur: POINT = std::mem::zeroed();
-        if GetCursorPos(&mut cur) != 0 {
+        if has_rect && GetCursorPos(&mut cur) != 0 && cur.x >= rc.left && cur.x < rc.right && cur.y >= rc.top && cur.y < rc.bottom {
             return Some((cur.x, cur.y, false));
         }
-        let mut rc: RECT = std::mem::zeroed();
-        if GetWindowRect(hwnd, &mut rc) != 0 {
+        if has_rect {
             return Some(((rc.left + rc.right) / 2, rc.top + ((rc.bottom - rc.top) as f64 * 0.7) as i32, false));
         }
         None
