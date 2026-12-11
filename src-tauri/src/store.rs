@@ -73,19 +73,20 @@ pub struct NexSettings {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OverlayStyle {
-    #[default]
     Pill,
+    #[default]
     DynamicIsland,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OverlayPlacement {
+    #[default]
+    TopCenter,
     TopLeft,
     TopRight,
     BottomLeft,
     BottomRight,
-    #[default]
     BottomCenter,
 }
 
@@ -100,8 +101,8 @@ mod overlay_tests {
         saved.as_object_mut().unwrap().remove("overlayPlacement");
         saved["overlayPosition"] = serde_json::json!([-1362, 574]);
         let loaded: NexSettings = serde_json::from_value(saved).unwrap();
-        assert!(matches!(loaded.overlay_style, OverlayStyle::Pill));
-        assert!(matches!(loaded.overlay_placement, OverlayPlacement::BottomCenter));
+        assert!(matches!(loaded.overlay_style, OverlayStyle::DynamicIsland));
+        assert!(matches!(loaded.overlay_placement, OverlayPlacement::TopCenter));
     }
 }
 

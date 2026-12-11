@@ -131,7 +131,8 @@ pub fn extract_template_from_16k(pcm_16k: &[f32]) -> Option<Vec<[f32; BANDS]>> {
         return None;
     }
 
-    let floor = max_rms * 0.22;
+    // 0.10 (era 0.22): o "Oi" é bem mais baixo que o "Nex"; com 0.22 o corte jogava o "Oi" fora e a amostra virava só "Nex".
+    let floor = (max_rms * 0.10).max(0.006);
     let first = raw.iter().position(|(_, r)| *r >= floor)?;
     let last = raw.iter().rposition(|(_, r)| *r >= floor)?;
     if last <= first + 5 {
@@ -271,6 +272,10 @@ pub fn subsequence_dtw(template: &[[f32; BANDS]], stream: &[[f32; BANDS]]) -> (f
 
 /// Builds a calibrated personal WakeProfile from 3-5 recorded "Oi Nex" templates.
 pub fn build_wake_profile(templates: Vec<Vec<[f32; BANDS]>>, updated_at: u64) -> Option<WakeProfile> {
+    // Descarta amostras curtas demais (só um pedaço da frase), desde que sobrem 3 boas.
+    let longest = templates.iter().map(|t| t.len()).max().unwrap_or(0);
+    let consistent: Vec<_> = templates.iter().filter(|t| t.len() * 10 >= longest * 6).cloned().collect();
+    let templates = if consistent.len() >= 3 { consistent } else { templates };
     if templates.len() < 3 {
         return None;
     }
@@ -359,7 +364,7 @@ pub fn check_wake_match(
     let min_hits = match sensitivity {
         WakeSensitivity::Low => tpl_count.min(2).max(1),
         WakeSensitivity::Medium => tpl_count.min(2).max(1),
-        WakeSensitivity::High => 1,
+        WakeSensitivity::High => tpl_count.min(2).max(1),
     };
     if hits < min_hits || best_dist > dtw_limit {
         return None;

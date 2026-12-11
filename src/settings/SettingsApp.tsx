@@ -363,6 +363,7 @@ export function SettingsApp() {
       <span className="nx-row-title">Posição na tela</span>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
         {([
+          ["top-center", "Topo central"],
           ["bottom-center", "Acima do Dock"],
           ["top-left", "Superior esquerdo"],
           ["top-right", "Superior direito"],

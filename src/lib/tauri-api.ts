@@ -16,7 +16,7 @@ export interface NexSettings {
   sounds: boolean;
   showStandbyPill: boolean;
   overlayStyle: "pill" | "dynamic-island";
-  overlayPlacement: "bottom-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+  overlayPlacement: "top-center" | "bottom-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
   hotkey: string;
   onboardingDone: boolean;
   wakeWordEnabled: boolean;
@@ -101,6 +101,11 @@ export const nexApi = {
 
   overlayContainsCursor: (rect: { left: number; top: number; right: number; bottom: number }) =>
     invoke<boolean>("overlay_contains_cursor", rect),
+
+  flyPrepare: () => invoke<{ x: number; y: number; precise: boolean; onScreen: boolean } | null>("fly_prepare"),
+  flyFinish: () => invoke<void>("fly_finish"),
+  flyLanded: () => invoke<void>("fly_landed"),
+  onFly: (cb: () => void): Promise<UnlistenFn> => listen("voice:fly", () => cb()),
 
   setOverlayInteractive: (interactive: boolean) =>
     getCurrentWindow().setIgnoreCursorEvents(!interactive).catch(() => {}),
