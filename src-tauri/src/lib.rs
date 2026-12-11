@@ -7,6 +7,8 @@ mod transcribe;
 mod dictionary;
 mod polish;
 mod wakeword;
+#[cfg(any(target_os = "macos", test))]
+mod fn_shortcut;
 #[cfg(target_os = "macos")]
 mod microphone_permission;
 
@@ -31,7 +33,7 @@ use crate::paste::{current_foreground_window_id, paste_text_safely, PasteOutcome
 use crate::realtime::RealtimeSession;
 use crate::store::{
     get_secret, load_settings, load_wake_profile, save_settings, save_wake_profile, set_secret,
-    EngineOption, NexSettings, PasteMode, ResolvedEngine, SettingsPatch,
+    EngineOption, NexSettings, OverlayPlacement, PasteMode, ResolvedEngine, SettingsPatch,
 };
 use crate::transcribe::{transcribe_groq, transcribe_openai};
 use crate::wakeword::{build_wake_profile, extract_template_from_16k, BANDS};
@@ -84,6 +86,7 @@ struct ActiveSession {
     paste_mode: PasteMode,
     expected_window: Option<String>,
     realtime: Option<Arc<RealtimeSession>>,
+    hold_to_talk: bool,
 }
 
 struct FailedCapture {
@@ -120,6 +123,7 @@ impl AppState {
 }
 
 fn emit_ui(app: &AppHandle, ev: VoiceUiEvent) {
+    position_overlay(app, None);
     let _ = app.emit("voice:state", ev);
 }
 
@@ -245,17 +249,65 @@ fn open_settings_window(app: &AppHandle) {
     }
 }
 
-// Ilha dinâmica: sempre colada no topo central do monitor (não segue posição salva).
-fn position_overlay_bottom_center(app: &AppHandle) {
+/// `area` = (left, top, width, height). Topo usa o monitor inteiro (a ilha cola na borda); embaixo usa a área útil (acima do Dock/barra).
+fn overlay_origin(placement: OverlayPlacement, area: (i32, i32, i32, i32), size: (i32, i32)) -> (i32, i32) {
+    let (left, top, width, height) = area;
+    let (w, h) = size;
+    let x = left + match placement {
+        OverlayPlacement::TopLeft | OverlayPlacement::BottomLeft => 0,
+        OverlayPlacement::TopRight | OverlayPlacement::BottomRight => width - w,
+        OverlayPlacement::TopCenter | OverlayPlacement::BottomCenter => (width - w) / 2,
+    };
+    let y = top + match placement {
+        OverlayPlacement::TopLeft | OverlayPlacement::TopRight | OverlayPlacement::TopCenter => 0,
+        _ => height - h,
+    };
+    (x, y)
+}
+
+#[cfg(test)]
+mod overlay_position_tests {
+    use super::*;
+
+    #[test]
+    fn positions_overlay_in_area_including_offset_displays() {
+        let area = (-1920, 40, 1920, 1040);
+        let size = (520, 260);
+        assert_eq!(overlay_origin(OverlayPlacement::TopLeft, area, size), (-1920, 40));
+        assert_eq!(overlay_origin(OverlayPlacement::TopRight, area, size), (-520, 40));
+        assert_eq!(overlay_origin(OverlayPlacement::TopCenter, area, size), (-1220, 40));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomLeft, area, size), (-1920, 820));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomRight, area, size), (-520, 820));
+        assert_eq!(overlay_origin(OverlayPlacement::BottomCenter, area, size), (-1220, 820));
+    }
+}
+
+/// Coloca o overlay na posição escolhida. `size` em pixels físicos; sem ele lê o tamanho atual da janela
+/// (logo após set_size esse valor pode estar defasado, por isso o fly_finish passa o seu).
+fn position_overlay(app: &AppHandle, size: Option<(i32, i32)>) {
     let Some(win) = app.get_webview_window("overlay") else {
         return;
     };
-    if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
-        let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
-        let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
-        let _ = win.set_position(PhysicalPosition::new(x, monitor.position().y));
+    let placement = app.state::<AppState>().settings.lock().map(|s| s.overlay_placement).unwrap_or_default();
+    // Follow the cursor's monitor: with several displays the window's own monitor is stale after the first placement.
+    let cursor_monitor = app.cursor_position().ok().and_then(|c| app.monitor_from_point(c.x, c.y).ok().flatten());
+    if let Some(monitor) = cursor_monitor.or_else(|| win.current_monitor().ok().flatten()).or_else(|| win.primary_monitor().ok().flatten()) {
+        let at_top = matches!(placement, OverlayPlacement::TopLeft | OverlayPlacement::TopRight | OverlayPlacement::TopCenter);
+        let (pos, dim) = if at_top {
+            (*monitor.position(), *monitor.size())
+        } else {
+            let work = monitor.work_area();
+            (work.position, work.size)
+        };
+        let size = size.unwrap_or_else(|| {
+            let s = win.outer_size().unwrap_or(tauri::PhysicalSize::new(520, 260));
+            (s.width as i32, s.height as i32)
+        });
+        let (x, y) = overlay_origin(placement, (pos.x, pos.y, dim.width as i32, dim.height as i32), size);
+        if win.outer_position().map(|p| (p.x, p.y)).ok() != Some((x, y)) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
     }
-    let _ = win.set_ignore_cursor_events(true);
 }
 
 fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
@@ -380,7 +432,10 @@ fn rebuild_tray_menu(app: &AppHandle, state: &AppState) {
 }
 
 fn begin_or_finish_listening(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    tauri::async_runtime::spawn(begin_or_finish_listening_inner(app, false));
+}
+
+async fn begin_or_finish_listening_inner(app: AppHandle, hold_to_talk: bool) {
         let state = app.state::<AppState>();
 
         // Ignore while training voice
@@ -390,7 +445,7 @@ fn begin_or_finish_listening(app: AppHandle) {
 
         let is_listening = state.session.lock().map(|g| g.is_some()).unwrap_or(false);
         if is_listening {
-            finish_listening(app.clone()).await;
+            if !hold_to_talk { finish_listening(app.clone()).await; }
             return;
         }
 
@@ -469,6 +524,7 @@ fn begin_or_finish_listening(app: AppHandle) {
                 paste_mode: settings.paste_mode.clone(),
                 expected_window,
                 realtime: rt_arc,
+                hold_to_talk,
             });
         }
 
@@ -512,7 +568,7 @@ fn begin_or_finish_listening(app: AppHandle) {
                     break;
                 };
 
-                if heard && silence_ms >= 600 && silence_ms < delay_ms {
+                if !hold_to_talk && heard && silence_ms >= 600 && silence_ms < delay_ms {
                     let progress = ((silence_ms - 600) as f32
                         / (delay_ms.saturating_sub(600).max(200)) as f32)
                         .clamp(0.0, 1.0);
@@ -521,8 +577,8 @@ fn begin_or_finish_listening(app: AppHandle) {
                     let _ = app_watch.emit("voice:countdown", 0.0f32);
                 }
 
-                if (heard && silence_ms >= delay_ms)
-                    || (!heard && total_ms >= 2_000)
+                if (!hold_to_talk && heard && silence_ms >= delay_ms)
+                    || (!hold_to_talk && !heard && total_ms >= 5_000)
                     || total_ms > 120_000
                 {
                     finish_listening(app_watch.clone()).await;
@@ -530,7 +586,16 @@ fn begin_or_finish_listening(app: AppHandle) {
                 }
             }
         });
-    });
+}
+
+#[cfg(target_os = "macos")]
+async fn finish_fn_listening(app: AppHandle, cancel: bool) {
+    let state = app.state::<AppState>();
+    let is_fn = state.session.lock().map(|s| s.as_ref().is_some_and(|s| s.hold_to_talk)).unwrap_or(false);
+    if is_fn {
+        if cancel { cancel_listening(app.clone(), state); }
+        else { finish_listening(app.clone()).await; }
+    }
 }
 
 async fn finish_listening(app: AppHandle) {
@@ -1044,10 +1109,12 @@ async fn update_settings(
     patch: SettingsPatch,
 ) -> Result<NexSettings, String> {
     let mic_changed = patch.mic_name.is_some();
+    let placement_changed = patch.overlay_placement.is_some();
     let hotkey_changed = patch.hotkey.clone();
     let wake_changed = patch.wake_word_enabled.is_some()
         || patch.wake_sensitivity.is_some()
         || patch.voice_match_enabled.is_some();
+    let tray_changed = mic_changed || wake_changed || hotkey_changed.is_some() || patch.paste_mode.is_some();
 
     let prev_mic = state
         .settings
@@ -1061,6 +1128,8 @@ async fn update_settings(
         save_settings(&guard)?;
         guard.clone()
     };
+
+    if placement_changed { position_overlay(&app, None); }
 
     if mic_changed {
         if let Err(err) = start_or_restart_audio(&app, &state) {
@@ -1079,7 +1148,7 @@ async fn update_settings(
     if let Some(hk) = hotkey_changed {
         register_hotkey(&app, &state, &hk);
     }
-    rebuild_tray_menu(&app, &state);
+    if tray_changed { rebuild_tray_menu(&app, &state); }
     let _ = app.emit("settings:changed", next.clone());
     let eng = compute_engine_status(&next).await;
     let _ = app.emit("engine:statusChanged", eng);
@@ -1093,10 +1162,13 @@ async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, S
 }
 
 #[tauri::command]
-fn get_microphones(app: AppHandle, state: State<'_, AppState>) -> Vec<MicInfo> {
-    let mics = list_microphones();
-    rebuild_tray_menu(&app, &state);
-    mics
+async fn get_microphones(app: AppHandle) -> Result<Vec<MicInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mics = list_microphones();
+        let state = app.state::<AppState>();
+        rebuild_tray_menu(&app, &state);
+        mics
+    }).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1129,6 +1201,36 @@ fn open_microphone_settings() -> Result<(), String> {
     open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+async fn fn_shortcut_status(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if fn_shortcut::authorized() { fn_shortcut::start(app)?; Ok(true) } else { Ok(false) }
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(false) }
+}
+
+#[tauri::command]
+async fn enable_fn_shortcut(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if fn_shortcut::authorized() || fn_shortcut::request() {
+                fn_shortcut::start(app)?;
+                Ok(true)
+            } else {
+                open::that("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent").map_err(|e| e.to_string())?;
+                Ok(false)
+            }
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(false) }
 }
 
 #[tauri::command]
@@ -1267,11 +1369,8 @@ fn fly_prepare(app: AppHandle) -> Option<FlyTarget> {
 fn fly_finish(app: AppHandle) {
     let Some(win) = app.get_webview_window("overlay") else { return };
     let _ = win.set_size(tauri::LogicalSize::new(520.0, 260.0));
-    // outer_size pode estar defasado logo após set_size: calcula a largura direto.
-    if let Ok(Some(m)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
-        let w = (520.0 * m.scale_factor()) as i32;
-        let _ = win.set_position(PhysicalPosition::new(m.position().x + (m.size().width as i32 - w) / 2, m.position().y));
-    }
+    let scale = win.current_monitor().ok().flatten().or_else(|| win.primary_monitor().ok().flatten()).map_or(1.0, |m| m.scale_factor());
+    position_overlay(&app, Some(((520.0 * scale) as i32, (260.0 * scale) as i32)));
     let _ = win.set_ignore_cursor_events(true);
 }
 
@@ -1430,7 +1529,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let state = app.state::<AppState>();
 
-            position_overlay_bottom_center(&handle);
+            if let Some(win) = app.get_webview_window("overlay") { let _ = win.set_ignore_cursor_events(true); }
+            position_overlay(&handle, None);
 
             if let Some(settings_win) = app.get_webview_window("settings") {
                 let win_clone = settings_win.clone();
@@ -1520,6 +1620,10 @@ pub fn run() {
 
             let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
             register_hotkey(&handle, &state, &settings.hotkey);
+            #[cfg(target_os = "macos")]
+            if fn_shortcut::authorized() {
+                let _ = fn_shortcut::start(handle.clone());
+            }
             let tray_app = handle.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let state = tray_app.state::<AppState>();
@@ -1547,6 +1651,8 @@ pub fn run() {
             microphone_permission_status,
             request_microphone_permission,
             open_microphone_settings,
+            fn_shortcut_status,
+            enable_fn_shortcut,
             save_api_key,
             login_chatgpt,
             logout_chatgpt,

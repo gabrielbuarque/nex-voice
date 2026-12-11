@@ -97,18 +97,13 @@ pub fn current_foreground_window_id() -> Option<String> {
 
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("osascript")
-            .args([
-                "-e",
-                "tell application \"System Events\" to get unix id of first application process whose frontmost is true",
-            ])
-            .output()
-            .ok()?;
-        if out.status.success() {
-            let pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !pid.is_empty() {
-                return Some(format!("mac:{pid}"));
-            }
+        // lsappinfo needs no Automation permission, unlike osascript/System Events.
+        let run = |args: &[&str]| std::process::Command::new("lsappinfo").args(args).output().ok();
+        let asn = String::from_utf8_lossy(&run(&["front"])?.stdout).trim().to_string();
+        let info = String::from_utf8_lossy(&run(&["info", "-only", "pid", &asn])?.stdout).to_string();
+        let pid = info.split('=').nth(1)?.trim().to_string();
+        if !pid.is_empty() {
+            return Some(format!("mac:{pid}"));
         }
         None
     }

@@ -172,7 +172,7 @@ export function OverlayApp() {
     const idx = Math.min(training.step, TRAINING_VARIATIONS.length - 1);
     const prompt = TRAINING_VARIATIONS[idx];
     return (
-      <div className="nex-stage">
+      <div className={`nex-stage place-${settings?.overlayPlacement ?? "top-center"}`}>
         <div
           className="nex-train-card"
         >
@@ -224,7 +224,7 @@ export function OverlayApp() {
   const wakeReady = Boolean(settings?.wakeWordEnabled && (settings?.wakeProfileSamples ?? 0) > 0);
 
   return (
-    <div className="nex-stage">
+    <div className={`nex-stage place-${settings?.overlayPlacement ?? "top-center"}`}>
       <div className="nex-hud-container">
       <div
         className={`nex-hud-pill is-${phase}${hasActions ? " has-actions" : ""}${twoRow ? " is-two" : ""}${settings?.overlayStyle === "pill" ? " is-simple" : ""}`}

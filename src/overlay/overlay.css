@@ -337,3 +337,29 @@ body,
   .nex-eq i { animation: none; height: 10px; }
   .nex-hud-pill, .nex-hud-phase { animation: none; transition: none; }
 }
+
+/* Posições na tela: a ilha cola na borda do topo ou de baixo e, nos cantos, se afasta 16px do lado. */
+.nex-stage.place-top-left, .nex-stage.place-bottom-left { align-items: flex-start; padding-left: 16px; }
+.nex-stage.place-top-right, .nex-stage.place-bottom-right { align-items: flex-end; padding-right: 16px; }
+.nex-stage[class*="place-bottom"] { justify-content: flex-end; }
+
+/* Borda de baixo: espelha a ilha (base reta, topo arredondado, cresce para cima). */
+.nex-stage[class*="place-bottom"] .nex-hud-container::before,
+.nex-stage[class*="place-bottom"] .nex-hud-container::after,
+.nex-stage[class*="place-bottom"] .nex-train-card::before,
+.nex-stage[class*="place-bottom"] .nex-train-card::after { top: auto; bottom: 0; }
+.nex-stage[class*="place-bottom"] .nex-hud-container::before,
+.nex-stage[class*="place-bottom"] .nex-train-card::before { background: radial-gradient(circle at 0 0, transparent var(--ear, 12px), #050505 calc(var(--ear, 12px) + 0.5px)); }
+.nex-stage[class*="place-bottom"] .nex-hud-container::after,
+.nex-stage[class*="place-bottom"] .nex-train-card::after { background: radial-gradient(circle at 100% 0, transparent var(--ear, 12px), #050505 calc(var(--ear, 12px) + 0.5px)); }
+.nex-stage[class*="place-bottom"] .nex-hud-pill { border-radius: 17px 17px 0 0; box-shadow: 0 -14px 36px -14px rgba(0, 0, 0, 0.9); animation-name: nex-hud-in-up; }
+.nex-stage[class*="place-bottom"] .nex-hud-pill.is-two { border-radius: 28px 28px 0 0; }
+.nex-stage[class*="place-bottom"] .nex-hud-pill.is-listening,
+.nex-stage[class*="place-bottom"] .nex-hud-pill.is-transcribing { box-shadow: 0 -14px 36px -14px rgba(242, 139, 84, 0.5); }
+.nex-stage[class*="place-bottom"] .nex-hud-pill.is-sent { box-shadow: 0 -14px 36px -14px rgba(60, 207, 106, 0.45); }
+.nex-stage[class*="place-bottom"] .nex-hud-pill.is-error { box-shadow: 0 -14px 36px -14px rgba(242, 112, 107, 0.45); }
+.nex-stage[class*="place-bottom"] .nex-train-card { border-radius: 28px 28px 0 0; }
+@keyframes nex-hud-in-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

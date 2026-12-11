@@ -23,6 +23,8 @@ const DELAY_PRESETS = [
   { value: 1500, label: "1,5s" },
   { value: 2000, label: "2,0s" },
   { value: 2500, label: "2,5s" },
+  { value: 5000, label: "5s" },
+  { value: 10000, label: "10s" },
 ] as const;
 
 const ENGINE_NAMES: Record<string, string> = {
@@ -151,6 +153,8 @@ export function SettingsApp() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [micError, setMicError] = useState("");
+  const [fnEnabled, setFnEnabled] = useState(false);
+  const [fnError, setFnError] = useState("");
   const [micPermission, setMicPermission] = useState<"notDetermined" | "restricted" | "denied" | "authorized" | null>(null);
   const micPermissionRef = useRef<typeof micPermission>(null);
   const [sandboxText, setSandboxText] = useState("");
@@ -161,6 +165,7 @@ export function SettingsApp() {
     void nexApi.getSettings().then(setSettings);
     void nexApi.getEngineStatus().then(setStatus);
     void nexApi.getMicrophones().then(setMics);
+    void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
     void nexApi.microphonePermissionStatus().then((permission) => {
       micPermissionRef.current = permission;
       setMicPermission(permission);
@@ -168,6 +173,7 @@ export function SettingsApp() {
 
     const onFocus = () => {
       void nexApi.getMicrophones().then(setMics);
+      void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
       void nexApi.microphonePermissionStatus().then(async (permission) => {
         if (permission === "authorized" && micPermissionRef.current && micPermissionRef.current !== "authorized") {
           try { await nexApi.requestMicrophonePermission(); } catch (err) { setMicError(String(err)); }
@@ -352,6 +358,24 @@ export function SettingsApp() {
     </>
   );
 
+  const renderOverlayPlacement = () => (
+    <div>
+      <span className="nx-row-title">Posição na tela</span>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+        {([
+          ["top-center", "Topo central"],
+          ["bottom-center", "Acima do Dock"],
+          ["top-left", "Superior esquerdo"],
+          ["top-right", "Superior direito"],
+          ["bottom-left", "Inferior esquerdo"],
+          ["bottom-right", "Inferior direito"],
+        ] as const).map(([value, label]) => (
+          <button key={value} type="button" className={"nx-btn is-sm" + (settings.overlayPlacement === value ? " is-primary" : "")} aria-pressed={settings.overlayPlacement === value} onClick={() => patch({ overlayPlacement: value })}>{label}</button>
+        ))}
+      </div>
+    </div>
+  );
+
   // =========================================================================
   // 4-Step Matte Obsidian Onboarding (Opens straight into live test)
   // =========================================================================
@@ -484,6 +508,7 @@ export function SettingsApp() {
                   </button>
                 </div>
                 {renderMicControls()}
+                {renderOverlayPlacement()}
               </div>
 
               <div className="nx-onboard-foot nx-z">
@@ -940,6 +965,19 @@ export function SettingsApp() {
             <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span className="nx-section-label">Entrega</span>
               <div className="nx-list">
+                {isMac && (
+                  <div className="nx-row">
+                    <div>
+                      <span className="nx-row-title">Segurar Fn para ditar</span>
+                      <div className="nx-meta">{fnEnabled ? "Solte Fn para finalizar." : "Requer Monitoração de Entrada no macOS."}</div>
+                      {fnError && <div className="nx-error">{fnError}</div>}
+                    </div>
+                    {!fnEnabled && <button type="button" className="nx-btn is-sm" onClick={() => {
+                      setFnError("");
+                      void nexApi.enableFnShortcut().then(setFnEnabled).catch((err) => setFnError(String(err)));
+                    }}>Ativar Fn</button>}
+                  </div>
+                )}
                 <div className="nx-row">
                   <span className="nx-row-title">Ao terminar</span>
                   <div className="nx-seg">
@@ -981,6 +1019,7 @@ export function SettingsApp() {
                     <button type="button" className={"nx-seg-btn" + (settings.overlayStyle === "dynamic-island" ? " is-selected" : "")} onClick={() => patch({ overlayStyle: "dynamic-island" })}>Dynamic Island</button>
                   </div>
                 </div>
+                <div className="nx-row">{renderOverlayPlacement()}</div>
                 <div className="nx-row">
                   <span className="nx-row-title">Pílula em standby</span>
                   <Switch
