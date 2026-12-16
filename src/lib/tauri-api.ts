@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export type EngineOption = "auto" | "chatgpt-realtime" | "groq" | "openai";
-export type ResolvedEngine = "chatgpt-realtime" | "groq" | "openai" | "none";
+export type EngineOption = "auto" | "chatgpt-realtime" | "groq" | "openai" | "offline-fast-whisper";
+export type ResolvedEngine = "chatgpt-realtime" | "groq" | "openai" | "offline-fast-whisper" | "none";
 export type PasteMode = "paste" | "paste-enter";
 export type WakeSensitivity = "low" | "medium" | "high";
 
@@ -64,7 +64,22 @@ export interface EngineStatus {
   chatgpt: ChatGptAuthStatus;
   hasGroqKey: boolean;
   hasOpenaiKey: boolean;
+  offlineModelInstalled: boolean;
   platform: string;
+}
+
+export interface OfflineModelStatus {
+  modelId: string;
+  modelName: string;
+  installed: boolean;
+  downloading: boolean;
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  approxSizeMb: number;
+  downloadUrl: string;
+  modelPath: string;
+  error: string | null;
 }
 
 export interface MicInfo {
@@ -104,6 +119,11 @@ export const nexApi = {
   getSettings: () => invoke<NexSettings>("get_settings"),
   updateSettings: (patch: Partial<NexSettings>) => invoke<NexSettings>("update_settings", { patch }),
   getEngineStatus: () => invoke<EngineStatus>("get_engine_status"),
+  getOfflineModelStatus: () => invoke<OfflineModelStatus>("get_offline_model_status"),
+  downloadOfflineModel: () => invoke<OfflineModelStatus>("download_offline_model"),
+  cancelOfflineDownload: () => invoke<OfflineModelStatus>("cancel_offline_download"),
+  removeOfflineModel: () => invoke<OfflineModelStatus>("remove_offline_model"),
+  openOfflineModelDownloadUrl: () => invoke<void>("open_offline_model_download_url"),
   getMicrophones: () => invoke<MicInfo[]>("get_microphones"),
   microphonePermissionStatus: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("microphone_permission_status"),
   requestMicrophonePermission: () => invoke<"notDetermined" | "restricted" | "denied" | "authorized">("request_microphone_permission"),
@@ -157,4 +177,6 @@ export const nexApi = {
     listen<NexSettings>("settings:changed", (e) => cb(e.payload)),
   onEngineStatusChanged: (cb: (s: EngineStatus) => void): Promise<UnlistenFn> =>
     listen<EngineStatus>("engine:statusChanged", (e) => cb(e.payload)),
+  onOfflineModelStatus: (cb: (s: OfflineModelStatus) => void): Promise<UnlistenFn> =>
+    listen<OfflineModelStatus>("offline:model-status", (e) => cb(e.payload)),
 };
