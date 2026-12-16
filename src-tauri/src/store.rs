@@ -14,6 +14,7 @@ pub enum EngineOption {
     ChatgptRealtime,
     Groq,
     Openai,
+    OfflineFastWhisper,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum ResolvedEngine {
     ChatgptRealtime,
     Groq,
     Openai,
+    OfflineFastWhisper,
     None,
 }
 

@@ -1,5 +1,6 @@
 mod audio;
 mod auth;
+mod offline;
 mod paste;
 mod realtime;
 mod store;
@@ -36,7 +37,7 @@ use crate::store::{
     get_secret, load_settings, load_wake_profile, save_settings, save_wake_profile, set_secret,
     EngineOption, NexSettings, OverlayPlacement, PasteMode, ResolvedEngine, SettingsPatch,
 };
-use crate::transcribe::{transcribe_groq, transcribe_openai};
+use crate::transcribe::{transcribe_fast_whisper, transcribe_groq, transcribe_openai};
 use crate::wakeword::{build_wake_profile, extract_template_from_16k, BANDS};
 
 const TRAINING_TOTAL: usize = 5;
@@ -48,6 +49,7 @@ pub struct EngineStatus {
     pub chatgpt: ChatGptAuthStatus,
     pub has_groq_key: bool,
     pub has_openai_key: bool,
+    pub offline_model_installed: bool,
     pub platform: String,
 }
 
@@ -166,30 +168,53 @@ async fn compute_engine_status(settings: &NexSettings) -> EngineStatus {
     let chatgpt = get_chatgpt_status().await;
     let has_groq_key = get_secret("groq_api_key").is_some();
     let has_openai_key = get_secret("openai_api_key").is_some();
+    let offline_model_installed = offline::is_model_installed();
 
-    let active_engine = match settings.engine {
-        EngineOption::ChatgptRealtime if chatgpt.connected => ResolvedEngine::ChatgptRealtime,
-        EngineOption::Groq if has_groq_key => ResolvedEngine::Groq,
-        EngineOption::Openai if has_openai_key => ResolvedEngine::Openai,
-        _ => {
-            if chatgpt.connected {
-                ResolvedEngine::ChatgptRealtime
-            } else if has_groq_key {
-                ResolvedEngine::Groq
-            } else if has_openai_key {
-                ResolvedEngine::Openai
-            } else {
-                ResolvedEngine::None
-            }
-        }
-    };
+    let active_engine = resolve_engine(
+        &settings.engine,
+        chatgpt.connected,
+        has_groq_key,
+        has_openai_key,
+        offline_model_installed,
+    );
 
     EngineStatus {
         active_engine,
         chatgpt,
         has_groq_key,
         has_openai_key,
+        offline_model_installed,
         platform: std::env::consts::OS.to_string(),
+    }
+}
+
+fn resolve_engine(
+    preferred: &EngineOption,
+    chatgpt_connected: bool,
+    has_groq_key: bool,
+    has_openai_key: bool,
+    offline_model_installed: bool,
+) -> ResolvedEngine {
+    match preferred {
+        EngineOption::OfflineFastWhisper if offline_model_installed => {
+            ResolvedEngine::OfflineFastWhisper
+        }
+        EngineOption::ChatgptRealtime if chatgpt_connected => ResolvedEngine::ChatgptRealtime,
+        EngineOption::Groq if has_groq_key => ResolvedEngine::Groq,
+        EngineOption::Openai if has_openai_key => ResolvedEngine::Openai,
+        _ => {
+            if chatgpt_connected {
+                ResolvedEngine::ChatgptRealtime
+            } else if has_groq_key {
+                ResolvedEngine::Groq
+            } else if has_openai_key {
+                ResolvedEngine::Openai
+            } else if offline_model_installed {
+                ResolvedEngine::OfflineFastWhisper
+            } else {
+                ResolvedEngine::None
+            }
+        }
     }
 }
 
@@ -797,6 +822,17 @@ async fn finish_listening(app: AppHandle) {
                 .await
                 .map(|(t, ms)| (t, ms, "openai".into()))
         }
+        ResolvedEngine::OfflineFastWhisper => {
+            let wav = encode_trimmed_wav_16k(
+                &captured.samples,
+                captured.sample_rate,
+                captured.first_speech_idx,
+                captured.last_speech_idx,
+            );
+            transcribe_fast_whisper(wav, &active.language)
+                .await
+                .map(|(t, ms)| (t, ms, "offline-fast-whisper".into()))
+        }
         ResolvedEngine::None => Err("Nenhum motor configurado.".into()),
     };
 
@@ -1300,6 +1336,79 @@ async fn update_settings(
 }
 
 #[tauri::command]
+fn get_offline_model_status() -> offline::OfflineModelStatus {
+    offline::get_status()
+}
+
+#[tauri::command]
+async fn download_offline_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<offline::OfflineModelStatus, String> {
+    let status = offline::start_download(app.clone()).await?;
+    if status.installed {
+        let updated = {
+            let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
+            guard.engine = EngineOption::OfflineFastWhisper;
+            let clone = guard.clone();
+            save_settings(&clone)?;
+            clone
+        };
+        let _ = app.emit("settings:changed", &updated);
+        let engine_status = compute_engine_status(&updated).await;
+        let _ = app.emit("engine:statusChanged", &engine_status);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+fn cancel_offline_download(app: AppHandle) -> offline::OfflineModelStatus {
+    offline::cancel_download(&app)
+}
+
+#[tauri::command]
+async fn remove_offline_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<offline::OfflineModelStatus, String> {
+    let status = offline::remove_model(&app)?;
+    let updated = {
+        let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
+        if matches!(guard.engine, EngineOption::OfflineFastWhisper) {
+            guard.engine = EngineOption::Auto;
+            save_settings(&guard)?;
+        }
+        guard.clone()
+    };
+    let _ = app.emit("settings:changed", &updated);
+    let engine_status = compute_engine_status(&updated).await;
+    let _ = app.emit("engine:statusChanged", &engine_status);
+    Ok(status)
+}
+
+#[tauri::command]
+fn open_offline_model_download_url() -> Result<(), String> {
+    offline::open_manual_download()
+}
+
+#[cfg(test)]
+mod offline_engine_tests {
+    use super::*;
+
+    #[test]
+    fn offline_fallback_keeps_online_modes_when_model_not_downloaded() {
+        let resolved = resolve_engine(&EngineOption::OfflineFastWhisper, true, true, false, false);
+        assert_eq!(resolved, ResolvedEngine::ChatgptRealtime);
+
+        let resolved_groq = resolve_engine(&EngineOption::OfflineFastWhisper, false, true, false, false);
+        assert_eq!(resolved_groq, ResolvedEngine::Groq);
+
+        let resolved_ready = resolve_engine(&EngineOption::OfflineFastWhisper, true, true, false, true);
+        assert_eq!(resolved_ready, ResolvedEngine::OfflineFastWhisper);
+    }
+}
+
+#[tauri::command]
 async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     Ok(compute_engine_status(&settings).await)
@@ -1582,7 +1691,13 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         captured.last_speech_idx,
     );
 
-    let res = if get_secret("groq_api_key").is_some() {
+    let res = if matches!(settings.engine, EngineOption::OfflineFastWhisper)
+        && offline::is_model_installed()
+    {
+        transcribe_fast_whisper(wav, &settings.language)
+            .await
+            .map(|(t, ms)| (t, ms, "offline-fast-whisper".to_string()))
+    } else if get_secret("groq_api_key").is_some() {
         transcribe_groq(wav, &settings.language, None)
             .await
             .map(|(t, ms)| (t, ms, "groq".to_string()))
@@ -1590,8 +1705,12 @@ async fn retry_last(app: AppHandle, state: State<'_, AppState>) -> Result<(), St
         transcribe_openai(wav, &settings.language)
             .await
             .map(|(t, ms)| (t, ms, "openai".to_string()))
+    } else if offline::is_model_installed() {
+        transcribe_fast_whisper(wav, &settings.language)
+            .await
+            .map(|(t, ms)| (t, ms, "offline-fast-whisper".to_string()))
     } else {
-        Err("Sem motor REST configurado para reenvio.".into())
+        Err("Sem motor configurado para reenvio.".into())
     };
 
     match res {
@@ -1808,6 +1927,11 @@ pub fn run() {
             get_settings,
             update_settings,
             get_engine_status,
+            get_offline_model_status,
+            download_offline_model,
+            cancel_offline_download,
+            remove_offline_model,
+            open_offline_model_download_url,
             get_microphones,
             microphone_permission_status,
             request_microphone_permission,

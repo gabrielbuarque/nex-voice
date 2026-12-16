@@ -2,7 +2,10 @@ use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
+use crate::offline;
 use crate::store::get_secret;
+
+pub const FAST_WHISPER_MODEL: &str = "whisper-large-v3-turbo";
 
 #[derive(Deserialize)]
 struct ApiTranscript {
@@ -25,7 +28,7 @@ pub async fn transcribe_groq(
 
     let mut form = Form::new()
         .part("file", file_part)
-        .text("model", "whisper-large-v3-turbo")
+        .text("model", FAST_WHISPER_MODEL)
         .text("response_format", "json")
         .text("temperature", "0");
 
@@ -116,4 +119,11 @@ pub async fn transcribe_openai(wav_bytes: Vec<u8>, language: &str) -> Result<(St
         body.text.unwrap_or_default().trim().to_string(),
         started.elapsed().as_millis() as u64,
     ))
+}
+
+pub async fn transcribe_fast_whisper(
+    wav_bytes: Vec<u8>,
+    language: &str,
+) -> Result<(String, u64), String> {
+    offline::transcribe_fast_whisper(wav_bytes, language).await
 }
