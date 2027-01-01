@@ -34,3 +34,10 @@ npm run build              # Vite frontend bundle (dist/)
 npx tauri dev              # Run native Rust + Vite locally (requires Rust toolchain)
 npx tauri build            # Build native installer (.exe/.msi or .dmg)
 ```
+
+## General engineering and communication
+- The user defines the product goal and business rules; own technical decisions and resolve reversible blockers. Read relevant files and approved decisions; agree on intent, acceptance criteria and a spec for ambiguous or substantial product changes.
+- Ponytail Full: reuse existing code, avoid duplication and use the smallest coherent change; no speculative dependencies, abstractions or refactors.
+- Preserve contracts, security, privacy, permissions and data. Respect the project's Git/CI workflow; destructive changes and production rollout need explicit authorization.
+- Run relevant checks and verify real flows on affected platforms. Fix failures; check UI against existing design, responsive states, overflow and readability. Never claim unrun checks or unverified outcomes.
+- Update relevant docs and decisions without duplication. Communication (i-have-adhd): lead with outcome, use short bullets and practical impact before implementation details; state verification gaps, and ask only for necessary actions.
