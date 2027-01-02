@@ -18,13 +18,13 @@
   --input-bg: #050505;
 
   --ink-primary: #f2f0ea;
-  --ink-secondary: rgba(242, 240, 234, 0.72);
-  --ink-muted: #8b8982;
-  --ink-faint: #5c5b56;
+  --ink-secondary: rgba(242, 240, 234, 0.78);
+  --ink-muted: #a09e96;
+  --ink-faint: #78766f;
 
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-mid: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-mid: rgba(255, 255, 255, 0.18);
+  --border-strong: rgba(255, 255, 255, 0.28);
 
   --accent: #f28b54;
   --accent-hi: #ffab78;
@@ -987,12 +987,178 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 260px;
+  width: 280px;
+  flex: none;
 }
 
 .nx-key-row .nx-input {
   flex: 1;
   min-width: 0;
+}
+
+/* ============================================================
+   Engine Settings — Structured Hierarchy, Alignment & Contrast
+   ============================================================ */
+
+.nx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nx-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+}
+
+.nx-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nx-row-title-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nx-row-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 18px 24px;
+}
+
+.nx-select-control {
+  width: 280px;
+  max-width: 100%;
+  flex: none;
+}
+
+textarea.nx-input {
+  height: auto;
+  padding: 12px 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.nx-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nx-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nx-btn.is-danger {
+  color: var(--danger);
+  border-color: rgba(242, 112, 107, 0.28);
+  background: rgba(242, 112, 107, 0.08);
+}
+
+.nx-btn.is-danger:hover:not(:disabled) {
+  background: rgba(242, 112, 107, 0.16);
+  border-color: rgba(242, 112, 107, 0.45);
+}
+
+.nx-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  border: 1px solid var(--border-mid);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.nx-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nx-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.nx-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+
+.nx-metric-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-btn);
+  background: var(--shell-bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.nx-metric-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.nx-bench-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nx-bench-item {
+  padding: 12px 14px;
+  border-radius: var(--radius-btn);
+  background: var(--shell-bg);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nx-bench-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.nx-bench-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
 }
 
 /* ============================================================
@@ -1072,6 +1238,13 @@ textarea {
   }
   .nx-pane-inner {
     padding: 20px 16px;
+  }
+  .nx-select-control,
+  .nx-key-row {
+    width: 100%;
+  }
+  .nx-form-grid-2 {
+    grid-template-columns: 1fr;
   }
 }
 

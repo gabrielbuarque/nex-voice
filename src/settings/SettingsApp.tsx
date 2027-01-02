@@ -7,6 +7,7 @@ import {
   type EngineStatus,
   type MicInfo,
   type NexSettings,
+  type OfflineModelStatus,
   type TrainingEvent,
   type PlanModel,
   type WakeSensitivity,
@@ -32,6 +33,7 @@ const ENGINE_NAMES: Record<string, string> = {
   "chatgpt-realtime": "ChatGPT",
   groq: "Groq",
   openai: "OpenAI",
+  "offline-fast-whisper": "Fast Whisper (Offline)",
   none: "Desconectado",
 };
 
@@ -140,6 +142,8 @@ function BrandMark({
 export function SettingsApp() {
   const [settings, setSettings] = useState<NexSettings | null>(null);
   const [status, setStatus] = useState<EngineStatus | null>(null);
+  const [offlineModel, setOfflineModel] = useState<OfflineModelStatus | null>(null);
+  const [offlineError, setOfflineError] = useState("");
   const [mics, setMics] = useState<MicInfo[]>([]);
   const [level, setLevel] = useState(0);
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("standby");
@@ -201,6 +205,7 @@ export function SettingsApp() {
     void nexApi.getSettings().then(setSettings);
     void nexApi.polishPlanModels().then(setPolishModels).catch(() => {});
     void nexApi.getEngineStatus().then(setStatus);
+    void nexApi.getOfflineModelStatus().then(setOfflineModel).catch(() => {});
     void nexApi.getMicrophones().then(setMics);
     void nexApi.fnShortcutStatus().then(setFnEnabled).catch((err) => setFnError(String(err)));
     void nexApi.microphonePermissionStatus().then((permission) => {
@@ -224,6 +229,11 @@ export function SettingsApp() {
     const unsubs = [
       nexApi.onSettingsChanged(setSettings),
       nexApi.onEngineStatusChanged(setStatus),
+      nexApi.onOfflineModelStatus((next) => {
+        setOfflineModel(next);
+        if (next.error) setOfflineError(next.error);
+        else if (next.downloading || next.installed) setOfflineError("");
+      }),
       nexApi.onLevel((p) => {
         setLevel(p.level);
         levelRef.current = p.level;
@@ -1363,16 +1373,32 @@ export function SettingsApp() {
         {tab === "engines" && (
           <div className="nx-pane-inner">
             <div className="nx-page-head">
-              <h1 className="nx-heading">Motores</h1>
+              <h1 className="nx-heading">Motores e contas</h1>
+              <span className="nx-status-pill" aria-live="polite">
+                <span className={"nx-dot" + (status.activeEngine !== "none" ? " is-ok" : "")} />
+                {status.activeEngine !== "none" ? `Ativo: ${ENGINE_NAMES[status.activeEngine]}` : "Nenhum motor ativo"}
+              </span>
             </div>
 
-            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span className="nx-section-label">Contas e chaves</span>
+            <section className="nx-section">
+              <div className="nx-section-head">
+                <span className="nx-section-label">Contas e chaves</span>
+                <span className="nx-meta">Armazenadas no cofre criptografado do sistema</span>
+              </div>
               <div className="nx-list">
                 <div className="nx-row">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span className={"nx-dot" + (status.chatgpt.connected ? " is-ok" : "")} />
-                    <span className="nx-row-title">ChatGPT</span>
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title-line">
+                      <span className={"nx-dot" + (status.chatgpt.connected ? " is-ok" : "")} />
+                      <span className="nx-row-title">ChatGPT</span>
+                    </span>
+                    <span className="nx-meta">
+                      {status.chatgpt.connected
+                        ? status.chatgpt.source === "oauth"
+                          ? "Conectado via conta ChatGPT"
+                          : "Conectado via sessão local"
+                        : "Transcrição em tempo real via conta ChatGPT"}
+                    </span>
                   </div>
                   {status.chatgpt.connected && status.chatgpt.source === "oauth" ? (
                     <button
@@ -1394,70 +1420,121 @@ export function SettingsApp() {
                       {authBusy ? "Conectando..." : "Entrar"}
                     </button>
                   ) : (
-                    <span className="nx-meta" style={{ color: "var(--ok)" }}>
+                    <span className="nx-meta" style={{ color: "var(--ok)", fontWeight: 500 }}>
                       Conectado
                     </span>
                   )}
                 </div>
 
                 <div className="nx-row">
-                  <span className="nx-row-title">Groq {status.hasGroqKey ? "(salva)" : ""}</span>
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title-line">
+                      <span className={"nx-dot" + (status.hasGroqKey ? " is-ok" : "")} />
+                      <span className="nx-row-title">Groq</span>
+                    </span>
+                    <span className="nx-meta">
+                      {status.hasGroqKey ? "Chave salva · Fast Whisper online (~250ms)" : "Opcional · Fast Whisper online (whisper-large-v3-turbo)"}
+                    </span>
+                  </div>
                   <div className="nx-key-row">
                     <input
                       type="password"
                       className="nx-input"
+                      aria-label="Chave de API Groq"
                       placeholder={status.hasGroqKey ? "••••••••" : "gsk_..."}
                       value={groqInput}
                       onChange={(e) => setGroqInput(e.target.value)}
                     />
-                    <button type="button" className="nx-btn is-sm" onClick={() => void handleSaveGroq()}>
+                    <button
+                      type="button"
+                      className="nx-btn is-sm"
+                      disabled={!groqInput.trim()}
+                      onClick={() => void handleSaveGroq()}
+                    >
                       Salvar
                     </button>
                   </div>
                 </div>
 
                 <div className="nx-row">
-                  <span className="nx-row-title">OpenAI {status.hasOpenaiKey ? "(salva)" : ""}</span>
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title-line">
+                      <span className={"nx-dot" + (status.hasOpenaiKey ? " is-ok" : "")} />
+                      <span className="nx-row-title">OpenAI API</span>
+                    </span>
+                    <span className="nx-meta">
+                      {status.hasOpenaiKey ? "Chave salva · OpenAI Platform" : "Opcional · chave direta da OpenAI Platform"}
+                    </span>
+                  </div>
                   <div className="nx-key-row">
                     <input
                       type="password"
                       className="nx-input"
+                      aria-label="Chave de API OpenAI"
                       placeholder={status.hasOpenaiKey ? "••••••••" : "sk-..."}
                       value={openaiInput}
                       onChange={(e) => setOpenaiInput(e.target.value)}
                     />
-                    <button type="button" className="nx-btn is-sm" onClick={() => void handleSaveOpenAi()}>
+                    <button
+                      type="button"
+                      className="nx-btn is-sm"
+                      disabled={!openaiInput.trim()}
+                      onClick={() => void handleSaveOpenAi()}
+                    >
                       Salvar
                     </button>
                   </div>
                 </div>
               </div>
 
-              {authError && <p className="nx-error">{authError}</p>}
-              <span className="nx-meta">Chaves guardadas no cofre criptografado do sistema.</span>
+              {authError && <p className="nx-error" role="alert">{authError}</p>}
             </section>
 
-            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span className="nx-section-label">Transcrição</span>
+            <section className="nx-section">
+              <div className="nx-section-head">
+                <span className="nx-section-label">Transcrição</span>
+              </div>
               <div className="nx-list">
                 <div className="nx-row">
-                  <div><span className="nx-row-title">Motor de transcrição</span><div className="nx-meta">Automático usa o ChatGPT e cai para o Groq se falhar.</div></div>
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="engine-select">Motor de transcrição</label>
+                    <span className="nx-meta">Automático prioriza ChatGPT e faz fallback para Groq se falhar.</span>
+                  </div>
                   <select
-                    className="nx-select"
+                    id="engine-select"
+                    className="nx-select nx-select-control"
                     value={settings.engine}
-                    onChange={(e) => patch({ engine: e.target.value as EngineOption })}
+                    onChange={(e) => {
+                      const nextEngine = e.target.value as EngineOption;
+                      if (nextEngine === "offline-fast-whisper" && !offlineModel?.installed) {
+                        setOfflineError("");
+                        void nexApi
+                          .downloadOfflineModel()
+                          .then((next) => setOfflineModel(next))
+                          .catch((err) => setOfflineError(String(err)));
+                        return;
+                      }
+                      patch({ engine: nextEngine });
+                    }}
                   >
                     <option value="auto">Automático (ChatGPT → Groq)</option>
                     <option value="chatgpt-realtime">ChatGPT</option>
-                    <option value="groq">Groq</option>
+                    <option value="groq">Groq (Fast Whisper)</option>
                     <option value="openai">OpenAI</option>
+                    <option value="offline-fast-whisper">
+                      {offlineModel?.installed ? "Fast Whisper (100% Offline)" : "Fast Whisper (Offline · baixar)"}
+                    </option>
                   </select>
                 </div>
 
                 <div className="nx-row">
-                  <span className="nx-row-title">Idioma</span>
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="language-select">Idioma do ditado</label>
+                    <span className="nx-meta">Fixar o idioma melhora pontuação e reduz trocas acidentais.</span>
+                  </div>
                   <select
-                    className="nx-select"
+                    id="language-select"
+                    className="nx-select nx-select-control"
                     value={settings.language}
                     onChange={(e) => patch({ language: e.target.value as "pt" | "en" | "auto" })}
                   >
@@ -1466,102 +1543,482 @@ export function SettingsApp() {
                     <option value="auto">Automático</option>
                   </select>
                 </div>
+
+                <div className="nx-row-stack" aria-live="polite">
+                  <div className="nx-row" style={{ padding: 0 }}>
+                    <div className="nx-row-copy">
+                      <span className="nx-row-title-line">
+                        <span className={"nx-dot" + (offlineModel?.installed ? " is-ok" : "")} />
+                        <span className="nx-row-title">Modo 100% offline · Fast Whisper (opcional)</span>
+                      </span>
+                      <span className="nx-meta">
+                        {offlineModel?.downloading
+                          ? `Baixando Fast Whisper… ${offlineModel.progress}%${offlineModel.totalBytes > 0 ? ` (${(offlineModel.downloadedBytes / 1048576).toFixed(0)} / ${(offlineModel.totalBytes / 1048576).toFixed(0)} MB)` : ""}`
+                          : offlineModel?.installed
+                            ? "Modelo baixado e pronto para uso imediato sem reiniciar o app."
+                            : `Fora do instalador (~${offlineModel?.approxSizeMb ?? 574} MB). Enquanto não baixar, o app opera normalmente nos modos online.`}
+                      </span>
+                    </div>
+                    <div className="nx-btn-row">
+                      {offlineModel?.downloading ? (
+                        <button
+                          type="button"
+                          className="nx-btn is-danger is-sm"
+                          onClick={() => void nexApi.cancelOfflineDownload().then(setOfflineModel)}
+                        >
+                          Cancelar
+                        </button>
+                      ) : offlineModel?.installed ? (
+                        <>
+                          {settings.engine !== "offline-fast-whisper" && (
+                            <button
+                              type="button"
+                              className="nx-btn is-primary is-sm"
+                              onClick={() => patch({ engine: "offline-fast-whisper" })}
+                            >
+                              Usar modo offline
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="nx-btn is-danger is-sm"
+                            onClick={() =>
+                              void nexApi
+                                .removeOfflineModel()
+                                .then((next) => {
+                                  setOfflineModel(next);
+                                  setOfflineError("");
+                                })
+                                .catch((err) => setOfflineError(String(err)))
+                            }
+                          >
+                            Remover modelo
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="nx-btn is-primary is-sm"
+                            onClick={() => {
+                              setOfflineError("");
+                              void nexApi
+                                .downloadOfflineModel()
+                                .then(setOfflineModel)
+                                .catch((err) => setOfflineError(String(err)));
+                            }}
+                          >
+                            {offlineError ? "Tentar novamente" : "Usar modo offline"}
+                          </button>
+                          <button
+                            type="button"
+                            className="nx-btn is-ghost is-sm"
+                            onClick={() => void nexApi.openOfflineModelDownloadUrl().catch((err) => setOfflineError(String(err)))}
+                          >
+                            Baixar manualmente
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {offlineModel?.downloading && (
+                    <div className="nx-progress-wrap">
+                      <div className="nx-progress-track" role="progressbar" aria-valuenow={offlineModel.progress} aria-valuemin={0} aria-valuemax={100}>
+                        <div className="nx-progress-fill" style={{ width: `${offlineModel.progress}%` }} />
+                      </div>
+                    </div>
+                  )}
+
+                  {offlineError && !offlineModel?.downloading && (
+                    <div className="nx-row" style={{ padding: 0 }}>
+                      <span className="nx-error" role="alert">{offlineError}</span>
+                      <button
+                        type="button"
+                        className="nx-btn is-ghost is-sm"
+                        onClick={() => setOfflineError("")}
+                      >
+                        Dispensar
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
 
-
-            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span className="nx-section-label">Revisão do texto (opcional)</span>
+            <section className="nx-section">
+              <div className="nx-section-head">
+                <span className="nx-section-label">Revisão de texto (opcional)</span>
+              </div>
               <div className="nx-list">
                 <div className="nx-row">
-                  <div><span className="nx-row-title">Usar plano ChatGPT</span><div className="nx-meta">Revisa o texto antes de colar e usa a franquia do seu plano.</div></div>
-                  <button type="button" className="nx-btn is-sm" disabled={polishBusy} onClick={() => {
-                    setPolishBusy(true); setPolishError("");
-                    void nexApi.connectPolishPlan().then(async (models) => {
-                      setPolishModels(models);
-                      const selected = models.find((m) => m.slug === settings.polishModel) ?? models.find((m) => m.slug === "gpt-5.6-luna") ?? models[0];
-                      if (selected) setSettings(await nexApi.updateSettings({ polishModel: selected.slug }));
-                      else setPolishError("Nenhum modelo disponível nesta conta.");
-                    }).catch((err) => setPolishError(String(err))).finally(() => setPolishBusy(false));
-                  }}>{polishBusy ? "Conectando…" : polishModels.length ? "Reconectar" : "Conectar ChatGPT"}</button>
-                </div>
-                <div className="nx-row">
-                  <span className="nx-row-title">Revisar automaticamente</span>
-                  <Switch checked={settings.smartFormatEnabled} onChange={(v) => {
-                    if (v && !settings.polishModel) { setPolishError("Conecte o plano e selecione um modelo primeiro."); return; }
-                    patch({ smartFormatEnabled: v });
-                  }} label="Revisar automaticamente" />
-                </div>
-                <div className="nx-row">
-                  <span className="nx-row-title">Modelo</span>
-                  <select className="nx-select" value={settings.polishModel} onChange={(e) => patch({ polishModel: e.target.value })} disabled={!polishModels.length}>
-                    {!polishModels.length && <option value={settings.polishModel}>Conecte o ChatGPT</option>}
-                    {polishModels.map((m) => <option key={m.slug} value={m.slug}>{m.name}{m.slug === "gpt-5.6-luna" ? " · sugerido para testar" : ""}</option>)}
-                  </select>
-                </div>
-                <div className="nx-row">
-                  <div><span className="nx-row-title">Esforço de raciocínio</span><div className="nx-meta">Mais esforço pode aumentar a espera. A disponibilidade depende do modelo.</div></div>
-                  <select className="nx-select" value={settings.polishEffort} onChange={(e) => patch({ polishEffort: e.target.value })}>
-                    <option value="none">Nenhum</option><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option>
-                  </select>
-                </div>
-                <div className="nx-row" style={{ display: "block" }}>
-                  <span className="nx-row-title">Tempo de revisão</span>
-                  <div className="nx-meta">Tempo total por revisão concluída, medido neste dispositivo.</div>
-                  {latencyBreakdown && <div className="nx-meta">Último ditado: transcrição {(latencyBreakdown.transcriptionMs / 1000).toFixed(1)}s{latencyBreakdown.reviewMs !== null ? ` · revisão ${(latencyBreakdown.reviewMs / 1000).toFixed(1)}s` : " · revisão desativada"}</div>}
-                  {polishModels.map((m) => {
-                    const samples = polishTimes.filter((t) => t.model === m.slug && t.effort === settings.polishEffort);
-                    if (!samples.length) return null;
-                    const average = samples.reduce((total, t) => total + t.ms, 0) / samples.length;
-                    return <div className="nx-meta" key={m.slug}>{m.name}: {(average / 1000).toFixed(1)}s em média · {samples.length} {samples.length === 1 ? "ditado" : "ditados"}</div>;
-                  })}
-                </div>
-                <div className="nx-row" style={{ display: "block" }}>
-                  <label className="nx-row-title" htmlFor="polish-instruction">Instrução para revisão</label>
-                  <div className="nx-meta">Como o texto deve ser escrito. O ditado é enviado separadamente.</div>
-                  <textarea id="polish-instruction" className="nx-input" style={{ width: "100%", minHeight: 88, marginTop: 8 }} defaultValue={settings.polishInstruction} onBlur={(e) => patch({ polishInstruction: e.target.value })} placeholder="Ex.: preserve meu tom informal e corrija a pontuação." />
-                </div>
-                <div className="nx-row" style={{ display: "block" }}>
-                  <span className="nx-row-title">Estilos de escrita</span>
-                  <div className="nx-meta">O estilo escolhido substitui a instrução geral de revisão.</div>
-                  <select className="nx-select" value={settings.selectedWritingProfile} onChange={(e) => patch({ selectedWritingProfile: e.target.value })}>
-                    <option value="">Instrução geral</option>
-                    {settings.writingProfiles.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                  </select>
-                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                    <input className="nx-input" aria-label="Nome do estilo" placeholder="Nome do estilo" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
-                    <input className="nx-input" aria-label="Aplicativo do estilo" placeholder="Aplicativo, ex.: chrome.exe" value={profileApp} onChange={(e) => setProfileApp(e.target.value)} />
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title">Revisar automaticamente</span>
+                    <span className="nx-meta">Corrige pontuação e clareza antes de colar no campo em foco.</span>
                   </div>
-                  <textarea className="nx-input" style={{ width: "100%", minHeight: 72, marginTop: 8 }} aria-label="Instrução do estilo" placeholder="Como escrever neste contexto" value={profileInstruction} onChange={(e) => setProfileInstruction(e.target.value)} />
-                  <button type="button" className="nx-btn is-sm" disabled={!profileName.trim() || !profileInstruction.trim()} onClick={() => {
-                    const name = profileName.trim();
-                    if (settings.writingProfiles.some((p) => p.name !== editingProfile && p.name.toLowerCase() === name.toLowerCase())) { setPolishError("Já existe um estilo com esse nome."); return; }
-                    patch({ writingProfiles: [...settings.writingProfiles.filter((p) => p.name !== editingProfile), { name, app: profileApp.trim(), instruction: profileInstruction.trim() }], selectedWritingProfile: name });
-                    setProfileName(""); setProfileApp(""); setProfileInstruction(""); setEditingProfile(null);
-                  }}>{editingProfile ? "Salvar estilo" : "Criar estilo"}</button>
-                  {settings.selectedWritingProfile && <button type="button" className="nx-btn is-sm" onClick={() => {
-                    const profile = settings.writingProfiles.find((p) => p.name === settings.selectedWritingProfile);
-                    if (profile) { setEditingProfile(profile.name); setProfileName(profile.name); setProfileApp(profile.app); setProfileInstruction(profile.instruction); }
-                  }}>Editar estilo selecionado</button>}
-                  {editingProfile && <button type="button" className="nx-btn is-sm" onClick={() => { setEditingProfile(null); setProfileName(""); setProfileApp(""); setProfileInstruction(""); }}>Cancelar edição</button>}
-                  {settings.selectedWritingProfile && <button type="button" className="nx-btn is-sm" onClick={() => patch({ writingProfiles: settings.writingProfiles.filter((p) => p.name !== settings.selectedWritingProfile), selectedWritingProfile: "" })}>Remover estilo selecionado</button>}
+                  <Switch
+                    checked={settings.smartFormatEnabled}
+                    onChange={(v) => {
+                      if (v && !settings.polishModel) {
+                        setPolishError("Conecte o plano e selecione um modelo primeiro.");
+                        return;
+                      }
+                      setPolishError("");
+                      patch({ smartFormatEnabled: v });
+                    }}
+                    label="Revisar automaticamente"
+                  />
                 </div>
+
                 <div className="nx-row">
-                  <div><span className="nx-row-title">Escolher estilo pelo aplicativo</span><div className="nx-meta">No Windows, usa o nome do aplicativo em foco ao terminar o ditado.</div></div>
-                  <Switch checked={settings.autoWritingProfile} onChange={(v) => patch({ autoWritingProfile: v })} label="Escolher estilo pelo aplicativo" />
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title-line">
+                      <span className={"nx-dot" + (polishModels.length > 0 ? " is-ok" : "")} />
+                      <span className="nx-row-title">Plano ChatGPT</span>
+                    </span>
+                    <span className="nx-meta">
+                      {polishModels.length > 0
+                        ? `${polishModels.length} modelos disponíveis no seu plano`
+                        : "Revisa o texto antes de colar usando a franquia do seu plano."}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={"nx-btn is-sm" + (polishModels.length === 0 ? " is-primary" : "")}
+                    disabled={polishBusy}
+                    onClick={() => {
+                      setPolishBusy(true);
+                      setPolishError("");
+                      void nexApi
+                        .connectPolishPlan()
+                        .then(async (models) => {
+                          setPolishModels(models);
+                          const selected =
+                            models.find((m) => m.slug === settings.polishModel) ??
+                            models.find((m) => m.slug === "gpt-5.6-luna") ??
+                            models[0];
+                          if (selected) setSettings(await nexApi.updateSettings({ polishModel: selected.slug }));
+                          else setPolishError("Nenhum modelo disponível nesta conta.");
+                        })
+                        .catch((err) => setPolishError(String(err)))
+                        .finally(() => setPolishBusy(false));
+                    }}
+                  >
+                    {polishBusy ? "Conectando…" : polishModels.length ? "Reconectar" : "Conectar ChatGPT"}
+                  </button>
                 </div>
-                <div className="nx-row" style={{ display: "block" }}>
-                  <label className="nx-row-title" htmlFor="benchmark-text">Testar modelo com o mesmo texto</label>
-                  <div className="nx-meta">Usa o modelo e o esforço selecionados e consome a franquia do plano.</div>
-                  <textarea id="benchmark-text" className="nx-input" style={{ width: "100%", minHeight: 88, marginTop: 8 }} value={benchmarkText} onChange={(e) => { setBenchmarkText(e.target.value); setBenchmarkResults([]); }} placeholder="Cole ou digite uma frase para testar." />
-                  <button type="button" className="nx-btn is-sm" disabled={benchmarkBusy || !benchmarkText.trim() || !settings.polishModel} onClick={() => {
-                    setBenchmarkBusy(true); setPolishError("");
-                    void nexApi.testPolish(benchmarkText).then((result) => setBenchmarkResults((previous) => [result, ...previous].slice(0, 10))).catch((err) => setPolishError(String(err))).finally(() => setBenchmarkBusy(false));
-                  }}>{benchmarkBusy ? "Testando…" : "Testar revisão"}</button>
-                  {benchmarkResults.length > 0 && <button type="button" className="nx-btn is-sm" onClick={() => setBenchmarkResults([])}>Limpar resultados</button>}
-                  {benchmarkResults.map((result, index) => <div className="nx-meta" key={index} style={{ marginTop: 8 }}>{result.model} · {result.effort} · {(result.ms / 1000).toFixed(1)}s<br />{result.text}</div>)}
+
+                <div className="nx-row">
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="polish-model-select">Modelo de revisão</label>
+                    <span className="nx-meta">Escolha o modelo do seu plano ChatGPT para revisar o ditado.</span>
+                  </div>
+                  <select
+                    id="polish-model-select"
+                    className="nx-select nx-select-control"
+                    value={settings.polishModel}
+                    onChange={(e) => patch({ polishModel: e.target.value })}
+                    disabled={!polishModels.length}
+                  >
+                    {!polishModels.length && <option value={settings.polishModel}>Conecte o ChatGPT</option>}
+                    {polishModels.map((m) => (
+                      <option key={m.slug} value={m.slug}>
+                        {m.name}{m.slug === "gpt-5.6-luna" ? " · sugerido para testar" : ""}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                {polishError && <div className="nx-row"><span className="nx-error">{polishError}</span></div>}
+
+                <div className="nx-row">
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="polish-effort-select">Esforço de raciocínio</label>
+                    <span className="nx-meta">Mais esforço pode aumentar a espera; depende do modelo escolhido.</span>
+                  </div>
+                  <select
+                    id="polish-effort-select"
+                    className="nx-select nx-select-control"
+                    value={settings.polishEffort}
+                    onChange={(e) => patch({ polishEffort: e.target.value })}
+                  >
+                    <option value="none">Nenhum</option>
+                    <option value="low">Baixo</option>
+                    <option value="medium">Médio</option>
+                    <option value="high">Alto</option>
+                  </select>
+                </div>
+
+                <div className="nx-row-stack">
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="polish-instruction">Instrução geral</label>
+                    <span className="nx-meta">Como o texto deve ser escrito. O ditado é enviado separadamente.</span>
+                  </div>
+                  <textarea
+                    id="polish-instruction"
+                    className="nx-input"
+                    style={{ width: "100%", minHeight: 84 }}
+                    defaultValue={settings.polishInstruction}
+                    onBlur={(e) => patch({ polishInstruction: e.target.value })}
+                    placeholder="Ex.: preserve meu tom informal e corrija a pontuação."
+                  />
+                </div>
+              </div>
+
+              {polishError && <p className="nx-error" role="alert">{polishError}</p>}
+            </section>
+
+            <section className="nx-section">
+              <div className="nx-section-head">
+                <span className="nx-section-label">Estilos de escrita</span>
+              </div>
+              <div className="nx-list">
+                <div className="nx-row">
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="writing-profile-select">Estilo ativo</label>
+                    <span className="nx-meta">Quando selecionado, substitui a instrução geral de revisão.</span>
+                  </div>
+                  <select
+                    id="writing-profile-select"
+                    className="nx-select nx-select-control"
+                    value={settings.selectedWritingProfile}
+                    onChange={(e) => patch({ selectedWritingProfile: e.target.value })}
+                  >
+                    <option value="">Instrução geral</option>
+                    {settings.writingProfiles.map((p) => (
+                      <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="nx-row">
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title">Escolher estilo pelo aplicativo</span>
+                    <span className="nx-meta">No Windows, usa o nome do aplicativo em foco ao terminar o ditado.</span>
+                  </div>
+                  <Switch
+                    checked={settings.autoWritingProfile}
+                    onChange={(v) => patch({ autoWritingProfile: v })}
+                    label="Escolher estilo pelo aplicativo"
+                  />
+                </div>
+
+                <div className="nx-row-stack">
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title">{editingProfile ? `Editando “${editingProfile}”` : "Novo estilo de escrita"}</span>
+                    <span className="nx-meta">Associe um nome e, se quiser, o executável do app (ex.: chrome.exe).</span>
+                  </div>
+                  <div className="nx-form-grid-2">
+                    <input
+                      className="nx-input"
+                      aria-label="Nome do estilo"
+                      placeholder="Nome do estilo (ex.: E-mail)"
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                    />
+                    <input
+                      className="nx-input"
+                      aria-label="Aplicativo do estilo"
+                      placeholder="Aplicativo (ex.: chrome.exe)"
+                      value={profileApp}
+                      onChange={(e) => setProfileApp(e.target.value)}
+                    />
+                  </div>
+                  <textarea
+                    className="nx-input"
+                    style={{ width: "100%", minHeight: 74 }}
+                    aria-label="Instrução do estilo"
+                    placeholder="Como escrever neste contexto"
+                    value={profileInstruction}
+                    onChange={(e) => setProfileInstruction(e.target.value)}
+                  />
+                  <div className="nx-btn-row">
+                    <button
+                      type="button"
+                      className="nx-btn is-primary is-sm"
+                      disabled={!profileName.trim() || !profileInstruction.trim()}
+                      onClick={() => {
+                        const name = profileName.trim();
+                        if (
+                          settings.writingProfiles.some(
+                            (p) => p.name !== editingProfile && p.name.toLowerCase() === name.toLowerCase()
+                          )
+                        ) {
+                          setPolishError("Já existe um estilo com esse nome.");
+                          return;
+                        }
+                        setPolishError("");
+                        patch({
+                          writingProfiles: [
+                            ...settings.writingProfiles.filter((p) => p.name !== editingProfile),
+                            { name, app: profileApp.trim(), instruction: profileInstruction.trim() },
+                          ],
+                          selectedWritingProfile: name,
+                        });
+                        setProfileName("");
+                        setProfileApp("");
+                        setProfileInstruction("");
+                        setEditingProfile(null);
+                      }}
+                    >
+                      {editingProfile ? "Salvar estilo" : "Criar estilo"}
+                    </button>
+                    {settings.selectedWritingProfile && (
+                      <button
+                        type="button"
+                        className="nx-btn is-sm"
+                        onClick={() => {
+                          const profile = settings.writingProfiles.find(
+                            (p) => p.name === settings.selectedWritingProfile
+                          );
+                          if (profile) {
+                            setEditingProfile(profile.name);
+                            setProfileName(profile.name);
+                            setProfileApp(profile.app);
+                            setProfileInstruction(profile.instruction);
+                          }
+                        }}
+                      >
+                        Editar selecionado
+                      </button>
+                    )}
+                    {editingProfile && (
+                      <button
+                        type="button"
+                        className="nx-btn is-ghost is-sm"
+                        onClick={() => {
+                          setEditingProfile(null);
+                          setProfileName("");
+                          setProfileApp("");
+                          setProfileInstruction("");
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                    {settings.selectedWritingProfile && (
+                      <button
+                        type="button"
+                        className="nx-btn is-danger is-sm"
+                        onClick={() =>
+                          patch({
+                            writingProfiles: settings.writingProfiles.filter(
+                              (p) => p.name !== settings.selectedWritingProfile
+                            ),
+                            selectedWritingProfile: "",
+                          })
+                        }
+                      >
+                        Remover selecionado
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="nx-section">
+              <div className="nx-section-head">
+                <span className="nx-section-label">Métricas e benchmark</span>
+              </div>
+              <div className="nx-list">
+                <div className="nx-row-stack">
+                  <div className="nx-row-copy">
+                    <span className="nx-row-title">Tempo de revisão</span>
+                    <span className="nx-meta">Tempo total por revisão concluída, medido neste dispositivo.</span>
+                  </div>
+                  {(latencyBreakdown || polishModels.some((m) =>
+                    polishTimes.some((t) => t.model === m.slug && t.effort === settings.polishEffort)
+                  )) ? (
+                    <div className="nx-metric-list">
+                      {latencyBreakdown && (
+                        <div className="nx-metric-line">
+                          <span>Último ditado</span>
+                          <span className="nx-mono">
+                            transcrição {(latencyBreakdown.transcriptionMs / 1000).toFixed(1)}s
+                            {latencyBreakdown.reviewMs !== null
+                              ? ` · revisão ${(latencyBreakdown.reviewMs / 1000).toFixed(1)}s`
+                              : " · revisão desativada"}
+                          </span>
+                        </div>
+                      )}
+                      {polishModels.map((m) => {
+                        const samples = polishTimes.filter(
+                          (t) => t.model === m.slug && t.effort === settings.polishEffort
+                        );
+                        if (!samples.length) return null;
+                        const average = samples.reduce((total, t) => total + t.ms, 0) / samples.length;
+                        return (
+                          <div className="nx-metric-line" key={m.slug}>
+                            <span>{m.name}</span>
+                            <span className="nx-mono">
+                              {(average / 1000).toFixed(1)}s média · {samples.length}{" "}
+                              {samples.length === 1 ? "ditado" : "ditados"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="nx-meta">Nenhum ditado revisado ainda com a configuração atual.</span>
+                  )}
+                </div>
+
+                <div className="nx-row-stack">
+                  <div className="nx-row-copy">
+                    <label className="nx-row-title" htmlFor="benchmark-text">Testar modelo com o mesmo texto</label>
+                    <span className="nx-meta">Usa o modelo e o esforço selecionados e consome a franquia do plano.</span>
+                  </div>
+                  <textarea
+                    id="benchmark-text"
+                    className="nx-input"
+                    style={{ width: "100%", minHeight: 84 }}
+                    value={benchmarkText}
+                    onChange={(e) => {
+                      setBenchmarkText(e.target.value);
+                      setBenchmarkResults([]);
+                    }}
+                    placeholder="Cole ou digite uma frase para testar."
+                  />
+                  <div className="nx-btn-row">
+                    <button
+                      type="button"
+                      className="nx-btn is-primary is-sm"
+                      disabled={benchmarkBusy || !benchmarkText.trim() || !settings.polishModel}
+                      onClick={() => {
+                        setBenchmarkBusy(true);
+                        setPolishError("");
+                        void nexApi
+                          .testPolish(benchmarkText)
+                          .then((result) => setBenchmarkResults((previous) => [result, ...previous].slice(0, 10)))
+                          .catch((err) => setPolishError(String(err)))
+                          .finally(() => setBenchmarkBusy(false));
+                      }}
+                    >
+                      {benchmarkBusy ? "Testando…" : "Testar revisão"}
+                    </button>
+                    {benchmarkResults.length > 0 && (
+                      <button
+                        type="button"
+                        className="nx-btn is-ghost is-sm"
+                        onClick={() => setBenchmarkResults([])}
+                      >
+                        Limpar resultados
+                      </button>
+                    )}
+                  </div>
+                  {benchmarkResults.length > 0 && (
+                    <div className="nx-bench-list">
+                      {benchmarkResults.map((result, index) => (
+                        <div className="nx-bench-item" key={index}>
+                          <div className="nx-bench-head">
+                            <span>{result.model} · {result.effort}</span>
+                            <span className="nx-mono">{(result.ms / 1000).toFixed(1)}s</span>
+                          </div>
+                          <p className="nx-bench-body">{result.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
           </div>
